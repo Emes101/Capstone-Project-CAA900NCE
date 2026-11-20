@@ -1,13 +1,20 @@
-# StockWise Solutions: test and deploy to Azure.
-# - Every pull request to main: run the tests.
-# - Every merge (push) to main, or a manual run: run the tests, then deploy
-#   the infrastructure (Bicep) and the app to Azure App Service.
-# Signs in to Azure with OIDC (a federated credential on a managed identity),
-# so no Azure password or key is stored in GitHub. See docs/CI-CD.md.
-# Secret values go from GitHub secrets into Key Vault through Bicep; the app
-# reads them with Key Vault references. See docs/SECURITY-AND-MONITORING.md (v8).
+# StockWise Solutions CI/CD pipeline: test, scan with SonarQube Cloud, deploy to Azure.
+#
+#   Every push to main, or a manual run (Actions > Run workflow):
+#     1. Run the automated tests and measure code coverage.
+#     2. Scan the code with SonarQube Cloud (bugs, vulnerabilities, security
+#        hotspots, code smells). Needs the SONAR_TOKEN secret.
+#     3. Deploy the infrastructure (Bicep) and the app to Azure App Service.
+#   Every pull request to main: run the tests only.
+#
+# GitHub signs in to Azure with OIDC (a federated credential on a managed
+# identity), so no Azure password is stored in GitHub. Secret values go from
+# GitHub secrets into Key Vault through Bicep. See docs/FINAL-GUIDE.md.
+#
+# Actions are pinned to a full commit SHA (the version is in the comment), so a
+# changed tag cannot change what runs in our pipeline.
 
-name: Test and deploy
+name: Test, scan and deploy
 
 on:
   push:
@@ -17,37 +24,70 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write   # lets the workflow request a sign-in token from GitHub (OIDC)
   contents: read
 
 env:
   RESOURCE_GROUP: caa900_stockwiseRG
 
 jobs:
-  test:
+  test-and-scan:
+    name: Test and SonarQube scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, so SonarQube can work out what is new code
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install packages
-        run: pip install -r app/requirements.txt pytest mongomock
+        run: pip install -r app/requirements.txt pytest pytest-cov mongomock
 
-      - name: Run tests
-        run: python -m pytest
+      - name: Run tests with coverage
+        run: python -m pytest --cov=app --cov=scripts --cov-report=xml:coverage.xml --cov-report=term
+
+      - name: SonarQube Cloud scan
+        if: github.event_name != 'pull_request'
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   deploy:
-    needs: test
-    if: github.event_name != 'pull_request'
+    name: Deploy to Azure
+    needs: test-and-scan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write # lets this job request a sign-in token from GitHub (OIDC)
+      contents: read
+    env:
+      # Read by infra/main.bicepparam. Bicep stores the secrets in Key Vault.
+      OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+      OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
+      FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      RUN_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the deployment secrets
+        run: |
+          missing=""
+          for name in OWNER_EMAIL OWNER_PASSWORD FLASK_SECRET_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Add these GitHub secrets before deploying:$missing (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
 
       - name: Sign in to Azure (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -55,20 +95,10 @@ jobs:
 
       - name: Deploy infrastructure (Bicep)
         id: infra
-        env:
-          # Read by infra/main.bicepparam. Bicep stores them in Key Vault.
-          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
-          OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
-          FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
-          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          # Optional low-stock email (leave these secrets out to keep it off).
-          ACS_CONNECTION_STRING: ${{ secrets.ACS_CONNECTION_STRING }}
-          ACS_SENDER_ADDRESS: ${{ secrets.ACS_SENDER_ADDRESS }}
-          LOW_STOCK_EMAIL_TO: ${{ secrets.LOW_STOCK_EMAIL_TO }}
         run: |
           APP=$(az deployment group create \
             --resource-group "$RESOURCE_GROUP" \
-            --name "github-run-${{ github.run_number }}" \
+            --name "github-run-$RUN_NUMBER" \
             --parameters infra/main.bicepparam \
             --query properties.outputs.webAppName.value --output tsv)
           echo "app=$APP" >> "$GITHUB_OUTPUT"
@@ -77,16 +107,29 @@ jobs:
         run: cd app && zip -qr ../app.zip . -x '__pycache__/*'
 
       - name: Deploy the app
+        env:
+          APP: ${{ steps.infra.outputs.app }}
         run: |
-          az webapp deploy \
-            --resource-group "$RESOURCE_GROUP" \
-            --name "${{ steps.infra.outputs.app }}" \
-            --src-path app.zip --type zip --output none
+          # The app restarts after the settings change; wait, then retry if the upload service is not ready.
+          sleep 60
+          for attempt in 1 2 3; do
+            if az webapp deploy --resource-group "$RESOURCE_GROUP" --name "$APP" \
+                 --src-path app.zip --type zip --output none; then
+              exit 0
+            fi
+            echo "Upload attempt $attempt failed; retrying in 90 seconds."
+            sleep 90
+          done
+          exit 1
 
       - name: Show the live URL
+        env:
+          APP: ${{ steps.infra.outputs.app }}
         run: |
-          HOST=$(az webapp show --resource-group "$RESOURCE_GROUP" \
-            --name "${{ steps.infra.outputs.app }}" --query defaultHostName --output tsv)
-          echo "Customer view: https://$HOST/" >> "$GITHUB_STEP_SUMMARY"
-          echo "Owner view: https://$HOST/owner" >> "$GITHUB_STEP_SUMMARY"
+          HOST=$(az webapp show --resource-group "$RESOURCE_GROUP" --name "$APP" --query defaultHostName --output tsv)
+          {
+            echo "### StockWise is live"
+            echo "- Landing page: https://$HOST/"
+            echo "- Owner sign-in: https://$HOST/owner/login"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "Live at https://$HOST/"

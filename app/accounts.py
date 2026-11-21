@@ -10,10 +10,14 @@ MemoryAccounts keeps accounts in memory (laptop and tests). MongoAccounts keeps
 them in the "users" collection in Azure Cosmos DB for MongoDB.
 """
 
+import logging
 import re
+import secrets
 import threading
 
 from werkzeug.security import check_password_hash, generate_password_hash
+
+log = logging.getLogger("stockwise.accounts")
 
 OWNER = "owner"
 CUSTOMER = "customer"
@@ -22,7 +26,7 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Checked when an email is unknown, so a wrong email takes as long as a wrong
 # password and nobody can find out which emails have accounts.
-_DUMMY_HASH = generate_password_hash("not-a-real-password")
+_DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(16))
 
 
 class AccountError(Exception):
@@ -30,7 +34,8 @@ class AccountError(Exception):
 
 
 def normalize_email(email):
-    return (email or "").strip().lower()
+    # Only plain text reaches the database query (blocks NoSQL injection).
+    return email.strip().lower() if isinstance(email, str) else ""
 
 
 def public(user):
@@ -40,9 +45,9 @@ def public(user):
 
 class _Accounts:
     def sign_up(self, name, email, password):
-        name = (name or "").strip()
+        name = name.strip() if isinstance(name, str) else ""
         email = normalize_email(email)
-        password = password or ""
+        password = password if isinstance(password, str) else ""
         if not name or len(name) > 80:
             raise AccountError("Please enter your name (up to 80 characters).")
         if not EMAIL_PATTERN.match(email) or len(email) > 254:
@@ -61,11 +66,12 @@ class _Accounts:
 
     def authenticate(self, email, password):
         """Return the account if the email and password match, otherwise None."""
-        user = self._find(normalize_email(email))
+        email = normalize_email(email)
+        user = self._find(email) if email else None
         if user is None:
-            check_password_hash(_DUMMY_HASH, password or "")
+            check_password_hash(_DUMMY_HASH, password if isinstance(password, str) else "")
             return None
-        if not check_password_hash(user["password_hash"], password or ""):
+        if not isinstance(password, str) or not check_password_hash(user["password_hash"], password):
             return None
         return public(user)
 
@@ -105,15 +111,16 @@ class MemoryAccounts(_Accounts):
 
 class MongoAccounts(_Accounts):
     def __init__(self, collection):
-        from pymongo.errors import DuplicateKeyError
+        from pymongo.errors import DuplicateKeyError, PyMongoError
         self._duplicate = DuplicateKeyError
         self.users = collection
         if not collection.count_documents({}, limit=1):
             try:
                 # Cosmos DB only allows a unique index on an empty collection.
                 collection.create_index("email", unique=True)
-            except Exception:
-                pass  # index exists already, or the service refused; _insert still checks
+            except PyMongoError as error:
+                # Index exists already, or the service refused it; _insert still checks.
+                log.info("Email index not created: %s", type(error).__name__)
 
     def _find(self, email):
         return self.users.find_one({"email": email}, {"_id": 0})

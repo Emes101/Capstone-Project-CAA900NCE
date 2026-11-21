@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys StockWise (v9) from Azure Cloud Shell (Bash), or from macOS/Linux after `az login`.
+# Deploys StockWise (v10) from Azure Cloud Shell (Bash), or from macOS/Linux after `az login`.
 # It does the same as our GitHub Actions workflow: Bicep first, then the app code.
 #
 # Usage, from the project folder:   bash scripts/deploy.sh
@@ -43,24 +43,10 @@ if [ -z "${FLASK_SECRET_KEY:-}" ]; then
   fi
 fi
 if [ -z "${ALERT_EMAIL:-}" ]; then
-  read -r -p "Email for error alerts (press Enter to skip the alert): " ALERT_EMAIL
+  read -r -p "Email for alerts: server errors and low stock (press Enter to skip): " ALERT_EMAIL
 fi
-if [ -z "${ACS_CONNECTION_STRING+x}" ]; then
-  echo
-  echo "Low-stock email (optional): needs an Azure Communication Services resource with an email domain."
-  read -r -s -p "  Communication Services connection string (hidden; press Enter to skip): " ACS_CONNECTION_STRING
-  echo
-fi
-if [ -n "$ACS_CONNECTION_STRING" ] && [ -z "${ACS_SENDER_ADDRESS:-}" ]; then
-  read -r -p "  Sender (MailFrom) address, e.g. DoNotReply@xxxx.azurecomm.net: " ACS_SENDER_ADDRESS
-fi
-if [ -n "$ACS_CONNECTION_STRING" ] && [ -z "${LOW_STOCK_EMAIL_TO:-}" ]; then
-  read -r -p "  Send low-stock emails to (press Enter for the owner email): " LOW_STOCK_EMAIL_TO
-fi
-ACS_SENDER_ADDRESS="${ACS_SENDER_ADDRESS:-}"
-LOW_STOCK_EMAIL_TO="${LOW_STOCK_EMAIL_TO:-}"
 # infra/main.bicepparam reads these values.
-export OWNER_EMAIL OWNER_PASSWORD FLASK_SECRET_KEY ALERT_EMAIL ACS_CONNECTION_STRING ACS_SENDER_ADDRESS LOW_STOCK_EMAIL_TO
+export OWNER_EMAIL OWNER_PASSWORD FLASK_SECRET_KEY ALERT_EMAIL
 
 # ---------- 1. Azure services used by Key Vault and monitoring ----------
 echo

@@ -4,7 +4,7 @@
 <section class="login">
   <h1>Create an account</h1>
   <p>A free customer account lets you see every product and how many units are in stock.</p>
-  <form method="post" action="{{ url_for('signup') }}" class="login-form">
+  <form method="post" action="{{ url_for('signup') }}" class="login-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
     <label for="name">Name</label>
     <input id="name" name="name" type="text" value="{{ name }}" maxlength="80" autocomplete="name" required autofocus>
     <label for="email">Email</label>

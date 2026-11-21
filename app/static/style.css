@@ -47,7 +47,7 @@ button.secondary { background: var(--navy); }
 .flash-ok { background: var(--ok-bg); color: var(--ok-text); }
 .flash-error { background: var(--out-bg); color: var(--out-text); }
 
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
 .tile p { margin: 0; color: var(--muted); }
 .tile .tile-num { font-size: 2rem; font-weight: 700; color: var(--navy); }
@@ -121,3 +121,9 @@ form.inline button { padding: 6px 12px; }
 .reserve-form input { width: 60px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .reserve-form button { padding: 7px 12px; font-size: 0.85rem; }
 td.actions form.inline { display: inline-flex; margin-right: 6px; }
+
+/* Shelf scan */
+.scan-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 16px 0; }
+.scan-form label { font-weight: 600; width: 100%; }
+.scan-result { display: grid; grid-template-columns: 1fr; gap: 20px; }
+.scan-result img { width: 100%; max-width: 760px; height: auto; border-radius: 12px; border: 1px solid var(--line); }

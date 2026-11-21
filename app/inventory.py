@@ -69,6 +69,13 @@ def reservation_view(product, reservation):
     }
 
 
+def check_sku(sku):
+    """Only plain text may be used as a SKU in a database query."""
+    if not isinstance(sku, str) or not sku:
+        raise StockError(f"Unknown product: {sku}")
+    return sku
+
+
 def check_new_status(reservation, new_status, customer_email=None):
     """Shared rules for changing a reservation. Returns the stock to give back."""
     if new_status not in (PICKED_UP, CANCELLED):
@@ -106,7 +113,7 @@ class Inventory:
         return sorted(self._products.values(), key=lambda p: p["name"])
 
     def get(self, sku):
-        product = self._products.get(sku)
+        product = self._products.get(check_sku(sku))
         if product is None:
             raise StockError(f"Unknown product: {sku}")
         return product
@@ -142,8 +149,8 @@ class Inventory:
     def _check_quantity(quantity):
         try:
             quantity = int(quantity)
-        except (TypeError, ValueError):
-            raise StockError("Quantity must be a whole number.")
+        except (TypeError, ValueError) as error:
+            raise StockError("Quantity must be a whole number.") from error
         if quantity <= 0:
             raise StockError("Quantity must be greater than zero.")
         return quantity

@@ -16,6 +16,7 @@
       {% if owner_area %}
       <nav>
         <span class="area-label">Owner area{% if user %} · {{ user.name }}{% endif %}</span>
+        {% if is_owner %}<a href="{{ url_for('owner') }}">Dashboard</a><a href="{{ url_for('owner_shelf_scan') }}">Shelf scan</a>{% endif %}
         <a href="{{ url_for('customer') }}" target="_blank" rel="noopener">View shop as a customer</a>
       </nav>
       {% else %}
@@ -25,7 +26,7 @@
         <a href="{{ url_for('customer') }}">Shop</a>
         {% if not is_owner %}<a href="{{ url_for('my_reservations') }}">My reservations</a>{% endif %}
         <span class="area-label signed-in">Signed in as {{ user.name }}</span>
-        <form method="post" action="{{ url_for('logout') }}" class="inline-nav"><button type="submit" class="link-button">Sign out</button></form>
+        <form method="post" action="{{ url_for('logout') }}" class="inline-nav"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}"><button type="submit" class="link-button">Sign out</button></form>
         {% else %}
         <a href="{{ url_for('login') }}">Sign in</a>
         <a href="{{ url_for('signup') }}">Sign up</a>

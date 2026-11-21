@@ -17,7 +17,7 @@
       <td><span class="pill pill-{{ 'low' if r.status == 'reserved' else ('in' if r.status == 'picked_up' else 'out') }}">{{ r.status_label }}</span></td>
       <td>
         {% if r.status == 'reserved' %}
-        <form method="post" action="{{ url_for('cancel_my_reservation', reservation_id=r.id) }}" class="inline">
+        <form method="post" action="{{ url_for('cancel_my_reservation', reservation_id=r.id) }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
           <button type="submit" class="secondary">Cancel</button>
         </form>
         {% endif %}

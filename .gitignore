@@ -25,3 +25,7 @@ Thumbs.db
 backups/
 scan-results/
 *.pt
+
+# Test coverage output (made by the pipeline)
+coverage.xml
+.coverage

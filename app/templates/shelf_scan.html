@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Shelf scan{% endblock %}
+{% block content %}
+<div class="owner-head">
+  <h1>Shelf scan</h1>
+  <a class="btn btn-outline" href="{{ url_for('owner') }}">Back to dashboard</a>
+</div>
+<p class="muted">Take a photo of a shelf and upload it. A YOLO model finds the products in the photo and compares the count with the stock in the app. It recognises our wireless mice and keyboards; other objects are listed too. The photo is not saved.</p>
+
+<form method="post" action="{{ url_for('owner_shelf_scan') }}" enctype="multipart/form-data" class="scan-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+  <label for="photo">Shelf photo (JPG or PNG, up to 10 MB)</label>
+  <input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required>
+  <button type="submit">Scan photo</button>
+</form>
+
+{% if result %}
+<h2>Result: {{ result.total }} object{{ '' if result.total == 1 else 's' }} found</h2>
+<div class="scan-result">
+  <img src="{{ result.image }}" alt="The uploaded shelf photo with a box around each object YOLO found">
+  <div class="table-scroll">
+  <table>
+    <thead><tr><th>Object</th><th class="num">In photo</th><th>Our product</th><th class="num">App stock</th><th>Check</th></tr></thead>
+    <tbody>
+    {% for r in result.rows %}
+      <tr>
+        <td>{{ r.object }}</td>
+        <td class="num">{{ r.seen }}</td>
+        <td>{{ r.product or '–' }}</td>
+        <td class="num">{{ r.expected if r.expected is not none else '–' }}</td>
+        <td>{% if r.ok is none %}<span class="muted">{{ r.note }}</span>{% else %}<span class="pill pill-{{ 'in' if r.ok else 'low' }}">{{ r.note }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

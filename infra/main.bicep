@@ -1,10 +1,10 @@
-// StockWise Solutions infrastructure (v9).
+// StockWise Solutions infrastructure (v10).
 // - App Service plan (Linux) and web app that run our Flask app.
 // - Key Vault that holds every secret. The web app reads them with its own
 //   managed identity through Key Vault references, so no secret value is
 //   stored in app settings, in code or in GitHub logs.
-// - Log Analytics + Application Insights for logs and errors, and one alert
-//   that emails us when the site returns server errors (HTTP 5xx).
+// - Log Analytics + Application Insights for logs and errors, and two alerts
+//   that email us: server errors (HTTP 5xx), and low stock (from the app's log).
 // - Connects the app to our existing Azure Cosmos DB for MongoDB account
 //   (created in the portal because Azure for Students limits its regions).
 // Names for our team are in infra/main.bicepparam. Secret values come from
@@ -48,16 +48,6 @@ param flaskSecretKey string = ''
 
 @description('Email address that receives the 5xx error alert. Empty = no alert.')
 param alertEmail string = ''
-
-@description('Connection string of our Azure Communication Services resource, for the low-stock email. Empty = no email.')
-@secure()
-param acsConnectionString string = ''
-
-@description('MailFrom address of the Communication Services email domain, e.g. DoNotReply@xxxx.azurecomm.net.')
-param acsSenderAddress string = ''
-
-@description('Who receives low-stock emails. Empty = the owner email.')
-param lowStockEmailTo string = ''
 
 var tags = {
   project: 'caa900'
@@ -193,14 +183,6 @@ resource flaskKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!em
   }
 }
 
-resource acsSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(acsConnectionString)) {
-  parent: vault
-  name: 'acs-connection-string'
-  properties: {
-    value: acsConnectionString
-  }
-}
-
 // ---------- App settings ----------
 // This list replaces ALL app settings on every deployment, so every setting
 // the app needs must be here.
@@ -225,11 +207,9 @@ var flaskKeySettings = !empty(flaskSecretKey) ? {
   FLASK_SECRET_KEY: '@Microsoft.KeyVault(SecretUri=${flaskKeySecret!.properties.secretUri})'
 } : {}
 
-// Low-stock email (optional): only when the Communication Services details are given.
-var emailSettings = !empty(acsConnectionString) && !empty(acsSenderAddress) ? {
-  ACS_CONNECTION_STRING: '@Microsoft.KeyVault(SecretUri=${acsSecret!.properties.secretUri})'
-  ACS_SENDER_ADDRESS: acsSenderAddress
-  LOW_STOCK_EMAIL_TO: empty(lowStockEmailTo) ? ownerEmail : lowStockEmailTo
+// Low-stock alerts are emailed by Azure Monitor (rule below) when an alert email is set.
+var alertSettings = !empty(alertEmail) ? {
+  LOW_STOCK_ALERTS: 'on'
 } : {}
 
 resource appSettings 'Microsoft.Web/sites/config@2023-12-01' = {
@@ -237,7 +217,7 @@ resource appSettings 'Microsoft.Web/sites/config@2023-12-01' = {
   name: 'appsettings'
   // Each Key Vault reference above makes this wait for the vault and its
   // access policy, so the app can read the secrets as soon as it restarts.
-  properties: union(baseSettings, databaseSettings, ownerSettings, flaskKeySettings, emailSettings)
+  properties: union(baseSettings, databaseSettings, ownerSettings, flaskKeySettings, alertSettings)
 }
 
 // ---------- Alert: email when the site returns server errors ----------
@@ -293,6 +273,64 @@ resource errorAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(al
     ]
   }
 }
+
+// ---------- Alert: email the owner when stock runs low ----------
+// The app writes "LOW_STOCK ..." to its log (app/notify.py). This rule searches
+// the log every 5 minutes and emails the same address as the 5xx alert, with
+// the product name. No email service or extra password is needed.
+
+resource lowStockAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (!empty(alertEmail)) {
+  name: 'stockwise-low-stock'
+  location: location
+  tags: tags
+  kind: 'LogAlert'
+  properties: {
+    displayName: 'StockWise low stock'
+    description: 'A sale or reservation brought a product down to its reorder level. Restock it from the owner dashboard.'
+    severity: 3
+    enabled: true
+    scopes: [
+      logs.id
+    ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    // The AppTraces table appears only after the app writes its first log line.
+    skipQueryValidation: true
+    autoMitigate: false
+    criteria: {
+      allOf: [
+        {
+          query: 'AppTraces | where Message startswith "LOW_STOCK" | extend Product = tostring(Properties["low_stock_product"]), StockLeft = toint(Properties["stock_left"])'
+          timeAggregation: 'Count'
+          dimensions: [
+            {
+              name: 'Product'
+              operator: 'Include'
+              values: [
+                '*'
+              ]
+            }
+          ]
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        actionGroup.id
+      ]
+    }
+  }
+  dependsOn: [
+    appInsights
+  ]
+}
+
 
 output webAppName string = webApp.name
 output url string = 'https://${webApp.properties.defaultHostName}'

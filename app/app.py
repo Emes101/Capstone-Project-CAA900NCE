@@ -8,6 +8,7 @@ One app serves both views and a small API:
   /reservations    a customer's reservations (cancel while waiting for pickup)
   /owner/login     owner sign-in (not linked from the public pages)
   /owner           owner dashboard: stock, low-stock list, reservations, sales, restocks
+  /owner/shelf-scan  owner uploads a shelf photo; YOLO counts the products in it
   /logout          sign out
   /api/...         JSON endpoints
 
@@ -17,13 +18,21 @@ page and owner API checks that token for the "owner" role.
 
 Stock, reservations and accounts are saved in Azure Cosmos DB for MongoDB when
 MONGODB_URI is set (on Azure), and kept in memory otherwise (on a laptop).
-When a sale or reservation makes an item low, the owner gets an email (notify.py).
+When a sale or reservation makes an item low, the app logs a LOW_STOCK alert and
+Azure Monitor emails the owner (notify.py and infra/main.bicep).
+
+Security: every form carries a CSRF token; redirects after sign-in only go to a
+fixed list of our own pages; API input is type-checked before it reaches the
+database; no password is written in the code.
 """
 
+import hmac
 import logging
 import os
+import secrets
 from datetime import timedelta
 from functools import wraps
+from urllib.parse import urlsplit
 
 # Application Insights: on Azure the connection string is an app setting, so
 # requests, errors and logs are sent to Azure Monitor. On a laptop it is not set.
@@ -39,7 +48,10 @@ from inventory import (CANCELLED, MAX_RESERVE_QUANTITY, PICKED_UP,  # noqa: E402
                        RESERVED, STATUS_LABELS, Inventory, StockError)
 from notify import LowStockNotifier  # noqa: E402
 
+import shelf_scan  # noqa: E402
+
 logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("stockwise")
 
 ON_AZURE = bool(os.environ.get("WEBSITE_SITE_NAME"))  # set by App Service
 
@@ -53,6 +65,8 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",    # other sites cannot send forms with it
     SESSION_COOKIE_SECURE=ON_AZURE,   # HTTPS only on Azure
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=10 * 1024 * 1024,  # uploads (shelf photos) up to 10 MB
+    CSRF_CHECK=True,                      # tests may switch this off
 )
 
 # ---------- Storage ----------
@@ -71,17 +85,14 @@ else:
     inventory = Inventory.from_file()
     accounts = MemoryAccounts()
 
-# The owner account. On Azure, both values come from GitHub secrets via Key Vault.
-# On a laptop, a local test owner is created so the dashboard can be tried.
-if MONGODB_URI or ON_AZURE:
-    accounts.ensure_owner(os.environ.get("OWNER_EMAIL"), os.environ.get("OWNER_PASSWORD"))
-else:
-    accounts.ensure_owner(os.environ.get("OWNER_EMAIL", "owner@stockwise.test"),
-                          os.environ.get("OWNER_PASSWORD", "owner-pass-123"))
+# The owner account comes from the OWNER_EMAIL and OWNER_PASSWORD settings. On
+# Azure they come from Key Vault. On a laptop, set them before starting the app.
+if not accounts.ensure_owner(os.environ.get("OWNER_EMAIL"), os.environ.get("OWNER_PASSWORD")):
+    log.warning("No owner account: set OWNER_EMAIL and OWNER_PASSWORD to create it.")
 
-
-# Low-stock email (only sends when the ACS_* settings exist; see notify.py).
-notifier = LowStockNotifier.from_environment()
+# Low-stock alerts: logged here, emailed by Azure Monitor (see notify.py).
+notifier = LowStockNotifier()
+LOW_STOCK_EMAILS_ON = os.environ.get("LOW_STOCK_ALERTS") == "on"  # set by infra/main.bicep
 
 
 def stock_went_down(product, quantity):
@@ -106,11 +117,50 @@ def sign_in(user):
     session["user"] = user
 
 
-def safe_next(target, default):
-    # Only allow paths on our own site, so the login page cannot send people elsewhere.
-    if target and target.startswith("/") and not target.startswith("//"):
-        return target
-    return default
+# After sign-in we only return to one of these pages. The address the browser
+# sent is never used in the redirect itself, so nobody can send users elsewhere.
+NEXT_PAGES = {
+    "/shop": "customer",
+    "/reservations": "my_reservations",
+    "/owner": "owner",
+    "/owner/shelf-scan": "owner_shelf_scan",
+}
+
+
+def next_endpoint(target, default):
+    path = urlsplit(target if isinstance(target, str) else "").path
+    return NEXT_PAGES.get(path, default)
+
+
+# ---------- CSRF protection ----------
+# Every form sends a secret token that only our own pages know, so another
+# website cannot make a signed-in user's browser submit our forms.
+
+CSRF_FIELD = "csrf_token"
+
+
+def csrf_token():
+    token = session.get("_csrf")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf"] = token
+    return token
+
+
+@app.before_request
+def check_csrf():
+    if request.method != "POST" or not app.config.get("CSRF_CHECK", True):
+        return None
+    if request.path.startswith("/api/"):
+        # Browsers cannot send JSON to another site's API without its permission (CORS).
+        if request.is_json:
+            return None
+        return jsonify(error="Send JSON with Content-Type: application/json."), 415
+    expected = session.get("_csrf", "")
+    sent = request.form.get(CSRF_FIELD, "")
+    if not expected or not hmac.compare_digest(sent, expected):
+        abort(400)
+    return None
 
 
 @app.context_processor
@@ -121,6 +171,8 @@ def shared_values():
         "labels": STATUS_LABELS,
         "user": current_user(),
         "is_owner": is_owner(),
+        "csrf_token": csrf_token,
+        "csrf_field": CSRF_FIELD,
     }
 
 
@@ -130,7 +182,7 @@ def login_required(view):
     def wrapper(*args, **kwargs):
         if current_user() is None:
             flash("Please sign in or create an account to see our products.", "ok")
-            return redirect(url_for("login", next=request.full_path.rstrip("?")))
+            return redirect(url_for("login", next=request.path))
         return view(*args, **kwargs)
     return wrapper
 
@@ -162,6 +214,18 @@ def owner_api(view):
 @app.errorhandler(403)
 def forbidden(_error):
     return render_template("forbidden.html"), 403
+
+
+@app.errorhandler(400)
+def bad_request(_error):
+    return render_template("message.html", title="Please try again",
+                           text="This form has expired. Go back, refresh the page and try again."), 400
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return render_template("message.html", title="Photo too large",
+                           text="Please upload a photo smaller than 10 MB."), 413
 
 
 # ---------- Public landing page ----------
@@ -259,7 +323,7 @@ def login():
             return render_template("login.html", email=request.form.get("email", ""),
                                    next_page=next_page), 401
         sign_in(user)
-        return redirect(safe_next(next_page, url_for("customer")))
+        return redirect(url_for(next_endpoint(next_page, "customer")))
     return render_template("login.html", email="", next_page=next_page)
 
 
@@ -283,7 +347,7 @@ def owner_login():
             return render_template("owner_signin.html", email=request.form.get("email", ""),
                                    next_page=next_page), 401
         sign_in(user)
-        return redirect(safe_next(next_page, url_for("owner")))
+        return redirect(url_for(next_endpoint(next_page, "owner")))
     return render_template("owner_signin.html", email="", next_page=next_page)
 
 
@@ -307,7 +371,7 @@ def owner():
         low_stock=inventory.low_stock(),
         summary=summary,
         waiting=waiting,
-        email_on=notifier.enabled,
+        email_on=LOW_STOCK_EMAILS_ON,
     )
 
 
@@ -349,6 +413,19 @@ def owner_reservation(reservation_id, action):
     return redirect(url_for("owner"))
 
 
+@app.route("/owner/shelf-scan", methods=["GET", "POST"])
+@owner_required
+def owner_shelf_scan():
+    result = None
+    if request.method == "POST":
+        upload = request.files.get("photo")
+        try:
+            result = shelf_scan.scan(upload.read() if upload else b"", inventory.all())
+        except shelf_scan.ScanError as error:
+            flash(str(error), "error")
+    return render_template("shelf_scan.html", result=result)
+
+
 @app.get("/owner/test-error")
 @owner_required
 def owner_test_error():
@@ -381,6 +458,17 @@ def api_me():
     return jsonify(user)
 
 
+def reservation_request_error(data):
+    """Why a JSON reservation request is not acceptable, or None if it is fine.
+    Only plain values may reach the database (blocks NoSQL injection such as {"$ne": null})."""
+    if not isinstance(data, dict):
+        return 'Send a JSON object, e.g. {"sku": "EL-1001", "quantity": 1}.'
+    quantity = data.get("quantity", 1)
+    if not isinstance(data.get("sku"), str) or isinstance(quantity, bool) or not isinstance(quantity, (int, str)):
+        return "sku must be text and quantity a whole number."
+    return None
+
+
 @app.route("/api/reservations", methods=["GET", "POST"])
 def api_reservations():
     # GET: the signed-in customer's reservations. POST {"sku", "quantity"}: create one.
@@ -391,9 +479,12 @@ def api_reservations():
         return jsonify(inventory.reservations(customer_email=user["email"]))
     if is_owner():
         return jsonify(error="The owner account cannot reserve items."), 403
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    problem = reservation_request_error(data)
+    if problem:
+        return jsonify(error=problem), 400
     try:
-        return jsonify(make_reservation(data.get("sku"), data.get("quantity", 1))), 201
+        return jsonify(make_reservation(data["sku"], data.get("quantity", 1))), 201
     except StockError as error:
         return jsonify(error=str(error)), 409
 
@@ -403,6 +494,8 @@ def api_reservations():
 def api_owner_reservations():
     # Owner-only API: all reservations, or ?status=reserved / picked_up / cancelled.
     status = request.args.get("status") or None
+    if status not in (None, RESERVED, PICKED_UP, CANCELLED):
+        return jsonify(error="status must be reserved, picked_up or cancelled."), 400
     return jsonify(inventory.reservations(status=status))
 
 
@@ -418,4 +511,5 @@ def api_low_stock():
 
 if __name__ == "__main__":
     # Local run only. On Azure, gunicorn starts the app (see infra/main.bicep).
-    app.run(debug=True, port=5001)
+    # Debug mode only when asked for (FLASK_DEBUG=1), never by default.
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", port=5001)

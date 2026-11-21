@@ -6,13 +6,17 @@ exists (on Azure), and the in-memory class otherwise (on a laptop).
 """
 
 import json
+import logging
 
 from pymongo import ReturnDocument
-from pymongo.errors import BulkWriteError
+from pymongo.errors import BulkWriteError, PyMongoError
 
 from inventory import (DATA_FILE, STATUS_LABELS, Inventory,
-                       StockError, check_new_status, new_reservation, now_iso,
+                       StockError, check_new_status, check_sku, new_reservation, now_iso,
                        reservation_view)
+
+
+log = logging.getLogger("stockwise.inventory")
 
 
 class MongoInventory:
@@ -37,8 +41,9 @@ class MongoInventory:
         for field in ("reservations.id", "reservations.customer_email"):
             try:
                 self.products.create_index(field)
-            except Exception:
-                pass  # the app still works without them, just a little slower
+            except PyMongoError as error:
+                # The app still works without them, just a little slower.
+                log.info("Index on %s not created: %s", field, type(error).__name__)
 
     def seed_if_empty(self, seed_file=DATA_FILE):
         """Load the sample products the first time the database is used."""
@@ -48,14 +53,16 @@ class MongoInventory:
             # One document per product. Cosmos DB only allows a unique index on an
             # empty collection, so it is created here, before the first insert.
             self.products.create_index("sku", unique=True)
-        except Exception:
-            pass  # index already exists, or the service refused it; the app still works
+        except PyMongoError as error:
+            # Index already exists, or the service refused it; the app still works.
+            log.info("SKU index not created: %s", type(error).__name__)
         with open(seed_file, encoding="utf-8") as f:
             products = json.load(f)
         try:
             self.products.insert_many(products, ordered=False)
         except BulkWriteError:
-            pass  # another app instance seeded at the same moment; the unique sku index keeps one copy
+            # Another app instance seeded at the same moment; the unique sku index keeps one copy.
+            log.info("Sample products were already being loaded by another instance.")
 
     @staticmethod
     def _clean(doc):
@@ -67,7 +74,7 @@ class MongoInventory:
         return [self._clean(d) for d in self.products.find({}).sort("name", 1)]
 
     def get(self, sku):
-        product = self._clean(self.products.find_one({"sku": sku}))
+        product = self._clean(self.products.find_one({"sku": check_sku(sku)}))
         if product is None:
             raise StockError(f"Unknown product: {sku}")
         return product
@@ -96,6 +103,7 @@ class MongoInventory:
     def record_sale(self, sku, quantity):
         """One atomic update: it only succeeds if enough stock is left,
         so two sales of the last item can never both succeed."""
+        sku = check_sku(sku)
         quantity = self._check_quantity(quantity)
         updated = self.products.find_one_and_update(
             {"sku": sku, "stock": {"$gte": quantity}},
@@ -110,6 +118,7 @@ class MongoInventory:
         return self._clean(updated)
 
     def restock(self, sku, quantity):
+        sku = check_sku(sku)
         quantity = self._check_quantity(quantity)
         updated = self.products.find_one_and_update(
             {"sku": sku},
@@ -125,6 +134,7 @@ class MongoInventory:
     # both takes the units out of stock and saves the reservation.
 
     def reserve(self, sku, quantity, customer_email, customer_name):
+        sku = check_sku(sku)
         quantity = self._check_reserve_quantity(quantity)
         reservation = new_reservation(quantity, customer_email, customer_name)
         updated = self.products.find_one_and_update(
@@ -151,6 +161,8 @@ class MongoInventory:
         return sorted(views, key=lambda v: v["created_at"], reverse=True)
 
     def set_reservation_status(self, reservation_id, new_status, customer_email=None):
+        if not isinstance(reservation_id, str):
+            raise StockError("Reservation not found.")
         doc = self.products.find_one({"reservations.id": reservation_id}, {"_id": 0})
         reservation = next((r for r in (doc or {}).get("reservations", []) if r["id"] == reservation_id), None)
         if reservation is None:

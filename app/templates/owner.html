@@ -3,7 +3,7 @@
 {% block content %}
 <div class="owner-head">
   <h1>Owner dashboard</h1>
-  <form method="post" action="{{ url_for('logout') }}"><button type="submit" class="secondary">Sign out</button></form>
+  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}"><button type="submit" class="secondary">Sign out</button></form>
 </div>
 
 <div class="tiles">
@@ -13,7 +13,7 @@
   <div class="tile tile-out"><p class="tile-num">{{ summary.out }}</p><p>Out of stock</p></div>
   <div class="tile"><p class="tile-num">{{ summary.reserved }}</p><p>Waiting for pickup</p></div>
 </div>
-<p class="muted">Low-stock email alerts: <b>{{ 'on' if email_on else 'off (not set up)' }}</b></p>
+<p class="muted">Low-stock email alerts: <b>{{ 'on (sent by Azure Monitor within about 10 minutes)' if email_on else 'off (no alert email set)' }}</b> · <a href="{{ url_for('owner_shelf_scan') }}">Shelf scan (YOLO)</a></p>
 
 <h2>Reservations waiting for pickup</h2>
 {% if waiting %}
@@ -28,10 +28,10 @@
       <td class="num">{{ r.quantity }}</td>
       <td>{{ r.created_at[:10] }}</td>
       <td class="actions">
-        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='pickup') }}" class="inline">
+        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='pickup') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
           <button type="submit">Picked up</button>
         </form>
-        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='cancel') }}" class="inline">
+        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='cancel') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
           <button type="submit" class="secondary">Cancel</button>
         </form>
       </td>
@@ -72,7 +72,7 @@
       <td class="num">{{ p.reorder_level }}</td>
       <td><span class="pill pill-{{ s }}">{{ labels[s] }}</span></td>
       <td>
-        <form method="post" action="{{ url_for('owner_sale') }}" class="inline">
+        <form method="post" action="{{ url_for('owner_sale') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
           <input type="hidden" name="sku" value="{{ p.sku }}">
           <label class="sr-only" for="sale-{{ p.sku }}">Quantity sold</label>
           <input id="sale-{{ p.sku }}" name="quantity" type="number" min="1" value="1">
@@ -80,7 +80,7 @@
         </form>
       </td>
       <td>
-        <form method="post" action="{{ url_for('owner_restock') }}" class="inline">
+        <form method="post" action="{{ url_for('owner_restock') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
           <input type="hidden" name="sku" value="{{ p.sku }}">
           <label class="sr-only" for="restock-{{ p.sku }}">Quantity received</label>
           <input id="restock-{{ p.sku }}" name="quantity" type="number" min="1" value="10">

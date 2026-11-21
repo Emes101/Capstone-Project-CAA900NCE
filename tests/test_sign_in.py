@@ -117,5 +117,5 @@ def test_sign_in_returns_to_the_page_asked_for(client):
     sign_up(client, email)
     client.post("/logout")
     response = client.post("/login", data={"email": email, "password": "customer-pass-1",
-                                           "next": "/shop?q=paper"})
-    assert response.headers["Location"] == "/shop?q=paper"
+                                           "next": "/reservations"})
+    assert response.headers["Location"] == "/reservations"

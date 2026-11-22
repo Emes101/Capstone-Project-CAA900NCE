@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block title %}No access{% endblock %}
 {% block content %}
-<section class="login">
+<section class="notice">
+  <img src="{{ url_for('static', filename='img/lock.svg') }}" alt="">
   <h1>This area is for the store owner</h1>
   <p>You are signed in{% if user %} as <strong>{{ user.name }}</strong>{% endif %}, but your account does not have the owner role.</p>
-  <p><a href="{{ url_for('customer') }}">Go back to the shop</a></p>
+  <div class="actions-row"><a class="btn" href="{{ url_for('customer') }}">Go back to the shop</a></div>
 </section>
 {% endblock %}

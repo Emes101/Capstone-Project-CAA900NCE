@@ -1,41 +1,92 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Welcome{% endblock %}
+{% block hero %}
+<div class="hero-band">
+  <section class="wrap landing-hero">
+    <div>
+      <p class="eyebrow"><span class="dot"></span> Stock updated live from the store</p>
+      <h1>Know it's <em>in stock</em> before you visit</h1>
+      <p class="lead">Michael Chen's store keeps its shelves online. Create a free account to see every product, its price and exactly how many units are on the shelf right now, then reserve it for pickup.</p>
+      <div class="cta">
+        {% if user %}
+        <a class="btn btn-lg" href="{{ url_for('customer') }}">Browse products {{ icon('arrow') }}</a>
+        {% else %}
+        <a class="btn btn-lg" href="{{ url_for('signup') }}">Create a free account {{ icon('arrow') }}</a>
+        <a class="btn btn-outline btn-lg" href="{{ url_for('login') }}">Sign in</a>
+        {% endif %}
+      </div>
+      <ul class="trust">
+        <li><b>4</b><span>product categories</span></li>
+        <li><b>Live</b><span>stock after every sale</span></li>
+        <li><b>Free</b><span>to reserve, pay in store</span></li>
+      </ul>
+    </div>
+    <img class="hero-art" src="{{ url_for('static', filename='img/hero.svg') }}" alt="Illustration of a store shelf with electronics and office supplies, and live stock badges" width="560" height="460">
+  </section>
+</div>
+{% endblock %}
+
 {% block content %}
-<section class="landing-hero">
-  <p class="eyebrow">Electronics · Mobile accessories · Office supplies · Computer peripherals</p>
-  <h1>Know it's in stock before you visit</h1>
-  <p class="lead">Michael Chen's store keeps its stock up to date online. Create a free account to see every product, its price and exactly how many units are on the shelf right now.</p>
-  <div class="cta">
-    {% if user %}
-    <a class="btn" href="{{ url_for('customer') }}">Browse products</a>
-    {% else %}
-    <a class="btn" href="{{ url_for('signup') }}">Create a free account</a>
-    <a class="btn btn-outline" href="{{ url_for('login') }}">Sign in</a>
-    {% endif %}
+<section class="section" aria-labelledby="why">
+  <div class="section-head">
+    <span class="kicker">Why StockWise</span>
+    <h2 id="why">No more wasted trips</h2>
+    <p>Check the shelf from your phone, then come in and pick it up.</p>
+  </div>
+  <div class="features">
+    <div class="feature">
+      <div class="icon-badge ib-indigo">{{ icon('bolt') }}</div>
+      <h3>Live stock levels</h3>
+      <p>Every sale in the store updates the website straight away, so the number you see is the number on the shelf.</p>
+    </div>
+    <div class="feature">
+      <div class="icon-badge ib-cyan">{{ icon('target') }}</div>
+      <h3>Exact units, not guesses</h3>
+      <p>See "3 units in stock" instead of a vague "available", and spot items that are running low.</p>
+    </div>
+    <div class="feature">
+      <div class="icon-badge ib-green">{{ icon('bag') }}</div>
+      <h3>Reserve for pickup</h3>
+      <p>Hold up to five units with one click. We keep them for you at the counter, and you pay when you collect.</p>
+    </div>
   </div>
 </section>
 
-<section class="features" aria-label="What you can do">
-  <div class="feature">
-    <h2>Live stock levels</h2>
-    <p>Every sale in the store updates the website straight away, so the number you see is the number on the shelf.</p>
+<section class="section" aria-labelledby="shop-by">
+  <div class="section-head">
+    <span class="kicker">What we sell</span>
+    <h2 id="shop-by">Everything for your desk and devices</h2>
   </div>
-  <div class="feature">
-    <h2>Exact units, not guesses</h2>
-    <p>See "3 units in stock" instead of a vague "available", and spot items that are running low.</p>
-  </div>
-  <div class="feature">
-    <h2>Reserve for pickup</h2>
-    <p>Soon you will be able to reserve an item with a small deposit and collect it in the store.</p>
+  <div class="categories">
+    <div class="category-tile"><img src="{{ url_for('static', filename='img/products/EL-1002.svg') }}" alt=""><div><b>Electronics</b><span>Chargers, power banks, earbuds</span></div></div>
+    <div class="category-tile"><img src="{{ url_for('static', filename='img/products/MA-2001.svg') }}" alt=""><div><b>Mobile accessories</b><span>Cases, screen protectors, cables</span></div></div>
+    <div class="category-tile"><img src="{{ url_for('static', filename='img/products/OS-3003.svg') }}" alt=""><div><b>Office supplies</b><span>Paper, pens, sticky notes</span></div></div>
+    <div class="category-tile"><img src="{{ url_for('static', filename='img/products/CP-4002.svg') }}" alt=""><div><b>Computer peripherals</b><span>Mice, keyboards, webcams</span></div></div>
   </div>
 </section>
 
-<section class="how">
-  <h2>How it works</h2>
-  <ol>
-    <li>Create an account with your name and email.</li>
-    <li>Search for what you need, for example "charger" or "printer paper".</li>
-    <li>Check the units in stock, then visit the store.</li>
+<section class="section" aria-labelledby="how">
+  <div class="section-head">
+    <span class="kicker">How it works</span>
+    <h2 id="how">Three steps to your item</h2>
+  </div>
+  <ol class="steps">
+    <li><b>Create an account</b><span>Just your name, email and a password.</span></li>
+    <li><b>Search the shelf</b><span>Try "charger" or "printer paper" and see the units left.</span></li>
+    <li><b>Reserve and collect</b><span>Reserve it online, then pick it up in the store.</span></li>
   </ol>
+</section>
+
+<section class="cta-band">
+  <div>
+    <h2>Ready to check the shelf?</h2>
+    <p>It's free and takes less than a minute.</p>
+  </div>
+  {% if user %}
+  <a class="btn btn-lg" href="{{ url_for('customer') }}">Browse products</a>
+  {% else %}
+  <a class="btn btn-lg" href="{{ url_for('signup') }}">Create a free account</a>
+  {% endif %}
 </section>
 {% endblock %}

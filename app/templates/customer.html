@@ -1,37 +1,64 @@
 {% extends "base.html" %}
-{% block title %}Check availability{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}Shop{% endblock %}
 {% block content %}
-<section class="hero">
-  <h1>Is it in stock?</h1>
-  <p>Check what Michael's store has on the shelf, and reserve items to pick up in the store.</p>
-  <form class="search" method="get" action="{{ url_for('customer') }}" role="search">
-    <label for="q" class="sr-only">Search products</label>
-    <input id="q" name="q" type="search" value="{{ query }}" placeholder="Search, e.g. charger, paper, mouse">
-    <button type="submit">Search</button>
-  </form>
-</section>
+<div class="page-head">
+  <div>
+    <h1>Is it in stock?</h1>
+    <p>Live stock at Michael's store. Reserve items now and pay when you pick them up.</p>
+  </div>
+</div>
+
+<form class="search" method="get" action="{{ url_for('customer') }}" role="search">
+  {{ icon('search') }}
+  <label for="q" class="sr-only">Search products</label>
+  <input id="q" name="q" type="search" value="{{ query }}" placeholder="Search, e.g. charger, paper, mouse">
+  <button type="submit">Search</button>
+</form>
+<div class="chips" aria-label="Categories">
+  {% set cats = ['Electronics', 'Mobile accessories', 'Office supplies', 'Computer peripherals'] %}
+  <a class="chip{{ ' active' if not query }}" href="{{ url_for('customer') }}">All</a>
+  {% for c in cats %}
+  <a class="chip{{ ' active' if query|lower == c|lower }}" href="{{ url_for('customer', q=c) }}">{{ c }}</a>
+  {% endfor %}
+</div>
 
 {% if products %}
 <ul class="cards">
   {% for p in products %}
+  {% set s = 'in' if p.status == 'In stock' else ('low' if p.status == 'Low stock' else 'out') %}
   <li class="card">
-    <p class="category">{{ p.category }}</p>
-    <h2>{{ p.name }}</h2>
-    <p class="price">${{ '%.2f' % p.price }}</p>
-    <p class="units"><span class="units-num">{{ p.stock }}</span> {{ 'unit' if p.stock == 1 else 'units' }} in stock</p>
-    <p class="pill pill-{{ 'in' if p.status == 'In stock' else ('low' if p.status == 'Low stock' else 'out') }}">{{ p.status }}</p>
-    {% if p.stock > 0 and not is_owner %}
-    <form method="post" action="{{ url_for('reserve') }}" class="reserve-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-      <input type="hidden" name="sku" value="{{ p.sku }}">
-      <label for="qty-{{ p.sku }}">Qty</label>
-      <input id="qty-{{ p.sku }}" name="quantity" type="number" min="1" max="{{ [p.stock, max_reserve]|min }}" value="1">
-      <button type="submit">Reserve for pickup</button>
-    </form>
-    {% endif %}
+    <div class="card-media">
+      <img src="{{ url_for('static', filename='img/products/' ~ p.sku ~ '.svg') }}" alt="{{ p.name }}" loading="lazy" width="240" height="160">
+      <p class="pill pill-{{ s }}">{{ p.status }}</p>
+    </div>
+    <div class="card-body">
+      <p class="category">{{ p.category }}</p>
+      <h2>{{ p.name }}</h2>
+      <div class="price-row">
+        <p class="price">${{ '%.2f' % p.price }}</p>
+        <p class="units"><span class="units-num">{{ p.stock }}</span> {{ 'unit' if p.stock == 1 else 'units' }} in stock</p>
+      </div>
+      <div class="stockbar" aria-hidden="true"><span class="{{ s }}" style="width: {{ [[p.stock * 4, 4]|max, 100]|min }}%"></span></div>
+      {% if p.stock > 0 and not is_owner %}
+      <form method="post" action="{{ url_for('reserve') }}" class="reserve-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+        <input type="hidden" name="sku" value="{{ p.sku }}">
+        <label for="qty-{{ p.sku }}">Qty</label>
+        <input id="qty-{{ p.sku }}" name="quantity" type="number" min="1" max="{{ [p.stock, max_reserve]|min }}" value="1">
+        <button type="submit">Reserve for pickup</button>
+      </form>
+      {% elif p.stock <= 0 %}
+      <p class="sold-out-note">Out of stock: check back after the next delivery.</p>
+      {% endif %}
+    </div>
   </li>
   {% endfor %}
 </ul>
 {% else %}
-<p class="empty">No products match "{{ query }}".</p>
+<div class="empty">
+  <img src="{{ url_for('static', filename='img/empty.svg') }}" alt="">
+  <p><b>No products match "{{ query }}".</b></p>
+  <p><a href="{{ url_for('customer') }}">Show all products</a></p>
+</div>
 {% endif %}
 {% endblock %}

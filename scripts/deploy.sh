@@ -86,29 +86,45 @@ APP=$(az deployment group create \
 
 # ---------- 4. Package the app ----------
 echo "4/5 Packaging the app folder..."
+VERSION="cloudshell-$(date +%Y%m%d%H%M%S)"
+echo "$VERSION" > app/version.txt   # shown by /api/health, so we can see the new version is live
 rm -f app.zip
 (cd app && python3 -m zipfile -c ../app.zip .)
+rm -f app/version.txt
 
 # ---------- 5. Upload the code ----------
-# Bicep has just changed the app settings, so the app and its deployment service
-# (Kudu) restart. Wait for them, and retry if Kudu answers 502 while it starts.
-echo "5/5 Uploading the code to $APP (3 to 6 minutes; Azure installs the packages)..."
+# --async returns as soon as the file is uploaded; Azure then installs the packages
+# (several minutes). We wait until /api/health shows the new version.
+echo "5/5 Uploading the code to $APP..."
 echo "    Waiting 90 seconds for the app to restart after the settings change..."
 sleep 90
 uploaded=no
 for attempt in 1 2 3; do
-  if az webapp deploy --resource-group "$RESOURCE_GROUP" --name "$APP" --src-path app.zip --type zip --output none; then
+  if az webapp deploy --resource-group "$RESOURCE_GROUP" --name "$APP" --src-path app.zip --type zip --async true --output none; then
     uploaded=yes
     break
   fi
-  echo "    Upload attempt $attempt failed (usually Kudu still starting). Restarting the app and trying again in 2 minutes..."
-  az webapp restart --resource-group "$RESOURCE_GROUP" --name "$APP" --output none || true
-  sleep 120
+  echo "    Upload attempt $attempt failed. Trying again in 90 seconds..."
+  sleep 90
 done
 rm -f app.zip
 if [ "$uploaded" != "yes" ]; then
   echo "The code upload failed 3 times. Send this output to the team:"
   az webapp log deployment show --resource-group "$RESOURCE_GROUP" --name "$APP" --query "[-15:].message" --output tsv || true
+  exit 1
+fi
+CHECK_HOST=$(az webapp show --resource-group "$RESOURCE_GROUP" --name "$APP" --query defaultHostName --output tsv)
+echo "    Uploaded. Azure is installing the packages; waiting for the new version (up to 20 minutes)..."
+live=no
+for i in $(seq 1 60); do
+  if curl -fsS --max-time 20 "https://$CHECK_HOST/api/health" 2>/dev/null | grep -q "$VERSION"; then
+    live=yes
+    break
+  fi
+  sleep 20
+done
+if [ "$live" != "yes" ]; then
+  echo "The new version did not start within 20 minutes. Check stockwise-ebapp > Log stream."
   exit 1
 fi
 

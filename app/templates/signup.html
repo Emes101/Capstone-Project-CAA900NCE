@@ -1,18 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Create an account{% endblock %}
 {% block content %}
-<section class="login">
-  <h1>Create an account</h1>
-  <p>A free customer account lets you see every product and how many units are in stock.</p>
-  <form method="post" action="{{ url_for('signup') }}" class="login-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-    <label for="name">Name</label>
-    <input id="name" name="name" type="text" value="{{ name }}" maxlength="80" autocomplete="name" required autofocus>
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" value="{{ email }}" autocomplete="email" required>
-    <label for="password">Password (at least 8 characters)</label>
-    <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required>
-    <button type="submit">Create account</button>
-  </form>
-  <p class="login-note">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
+<section class="auth">
+  <div class="auth-art">
+    <div>
+      <h2>Shop smarter</h2>
+      <p>A free customer account gives you:</p>
+    </div>
+    <img src="{{ url_for('static', filename='img/hero.svg') }}" alt="">
+    <ul>
+      <li>Every product, its price and the exact units in stock</li>
+      <li>One-click reservations held at the counter</li>
+      <li>Your password is stored only as a secure hash</li>
+    </ul>
+  </div>
+  <div class="auth-form">
+    <h1>Create an account</h1>
+    <p>A free customer account lets you see every product and how many units are in stock.</p>
+    <form method="post" action="{{ url_for('signup') }}" class="login-form"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" value="{{ name }}" maxlength="80" autocomplete="name" placeholder="Your name" required autofocus>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" value="{{ email }}" autocomplete="email" placeholder="you@example.com" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" aria-describedby="pw-hint" required>
+      <span id="pw-hint" class="hint">Use at least 8 characters.</span>
+      <button type="submit">Create account</button>
+    </form>
+    <p class="login-note">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
+  </div>
 </section>
 {% endblock %}

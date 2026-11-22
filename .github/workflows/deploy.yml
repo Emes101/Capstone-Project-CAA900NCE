@@ -3,8 +3,10 @@
 #   Every push to main, or a manual run (Actions > Run workflow):
 #     1. Run the automated tests and measure code coverage.
 #     2. Scan the code with SonarQube Cloud (bugs, vulnerabilities, security
-#        hotspots, code smells). Needs the SONAR_TOKEN secret.
-#     3. Deploy the infrastructure (Bicep) and the app to Azure App Service.
+#        hotspots, code smells). Needs the SONAR_TOKEN secret and the
+#        SONAR_ORGANIZATION and SONAR_PROJECT_KEY variables; skipped without them.
+#     3. Deploy the infrastructure (Bicep) and the app to Azure App Service
+#        (team repository Emes101/Capstone-Project-CAA900NCE only).
 #   Every pull request to main: run the tests only.
 #
 # GitHub signs in to Azure with OIDC (a federated credential on a managed
@@ -33,6 +35,12 @@ jobs:
   test-and-scan:
     name: Test and SonarQube scan
     runs-on: ubuntu-latest
+    env:
+      # Set in each repository: Settings > Secrets and variables > Actions.
+      # Without SONAR_TOKEN the scan is skipped and the tests still run.
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+      SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,15 +59,22 @@ jobs:
         run: python -m pytest --cov=app --cov=scripts --cov-report=xml:coverage.xml --cov-report=term
 
       - name: SonarQube Cloud scan
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.organization=${{ env.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ env.SONAR_PROJECT_KEY }}
+
+      - name: Note when the scan is skipped
+        if: env.SONAR_TOKEN == ''
+        run: echo "SonarQube scan skipped in this repository (no SONAR_TOKEN secret)." >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy to Azure
     needs: test-and-scan
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Only the team repository deploys; a copy used for scanning does not.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Emes101/Capstone-Project-CAA900NCE'
     runs-on: ubuntu-latest
     permissions:
       id-token: write # lets this job request a sign-in token from GitHub (OIDC)
@@ -104,22 +119,40 @@ jobs:
           echo "app=$APP" >> "$GITHUB_OUTPUT"
 
       - name: Package the app
-        run: cd app && zip -qr ../app.zip . -x '__pycache__/*'
+        run: |
+          echo "$GITHUB_SHA" > app/version.txt   # shown by /api/health, so we can see the new version is live
+          cd app && zip -qr ../app.zip . -x '__pycache__/*'
 
-      - name: Deploy the app
+      - name: Upload the app
         env:
           APP: ${{ steps.infra.outputs.app }}
         run: |
-          # The app restarts after the settings change; wait, then retry if the upload service is not ready.
-          sleep 60
+          # Azure installs the Python packages after the upload, which takes several minutes.
+          # --async returns as soon as the file is uploaded, so the request cannot time out (HTTP 504).
+          sleep 60   # the app restarts after the settings change
           for attempt in 1 2 3; do
             if az webapp deploy --resource-group "$RESOURCE_GROUP" --name "$APP" \
-                 --src-path app.zip --type zip --output none; then
+                 --src-path app.zip --type zip --async true --output none; then
               exit 0
             fi
             echo "Upload attempt $attempt failed; retrying in 90 seconds."
             sleep 90
           done
+          exit 1
+
+      - name: Wait until the new version is live
+        env:
+          APP: ${{ steps.infra.outputs.app }}
+        run: |
+          HOST=$(az webapp show --resource-group "$RESOURCE_GROUP" --name "$APP" --query defaultHostName --output tsv)
+          for i in $(seq 1 60); do   # up to 20 minutes
+            if curl -fsS --max-time 20 "https://$HOST/api/health" | grep -q "$GITHUB_SHA"; then
+              echo "Version $GITHUB_SHA is live."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::The new version did not start within 20 minutes. See stockwise-ebapp > Log stream, or Deployment Center > Logs."
           exit 1
 
       - name: Show the live URL

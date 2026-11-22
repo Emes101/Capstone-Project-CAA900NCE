@@ -55,6 +55,10 @@ log = logging.getLogger("stockwise")
 
 ON_AZURE = bool(os.environ.get("WEBSITE_SITE_NAME"))  # set by App Service
 
+# The pipeline writes the commit ID into version.txt before deploying.
+_VERSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.txt")
+APP_VERSION = open(_VERSION_FILE, encoding="utf-8").read().strip() if os.path.exists(_VERSION_FILE) else "dev"
+
 app = Flask(__name__)
 
 # The secret key signs the session cookie, so nobody can change it (for example,
@@ -437,8 +441,8 @@ def owner_test_error():
 
 @app.get("/api/health")
 def health():
-    # Used by monitoring and by us to check the app is running.
-    return jsonify(status="ok", storage="database" if MONGODB_URI else "memory")
+    # Used by monitoring, and by the pipeline to confirm the new version is live.
+    return jsonify(status="ok", storage="database" if MONGODB_URI else "memory", version=APP_VERSION)
 
 
 @app.get("/api/products")

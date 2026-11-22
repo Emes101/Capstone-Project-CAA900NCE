@@ -1,95 +1,116 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Owner dashboard{% endblock %}
 {% block content %}
 <div class="owner-head">
-  <h1>Owner dashboard</h1>
-  <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}"><button type="submit" class="secondary">Sign out</button></form>
+  <div>
+    <h1>Owner dashboard</h1>
+    <p>Stock, reservations and sales for Michael's store.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-outline" href="{{ url_for('owner_shelf_scan') }}">{{ icon('camera') }} Shelf scan (YOLO)</a>
+    <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}"><button type="submit" class="secondary">Sign out</button></form>
+  </div>
 </div>
 
 <div class="tiles">
-  <div class="tile"><p class="tile-num">{{ summary.total }}</p><p>Products</p></div>
-  <div class="tile"><p class="tile-num">{{ summary.units }}</p><p>Units in stock</p></div>
-  <div class="tile tile-low"><p class="tile-num">{{ summary.low }}</p><p>Low stock</p></div>
-  <div class="tile tile-out"><p class="tile-num">{{ summary.out }}</p><p>Out of stock</p></div>
-  <div class="tile"><p class="tile-num">{{ summary.reserved }}</p><p>Waiting for pickup</p></div>
+  <div class="tile"><div class="icon-badge ib-indigo">{{ icon('box') }}</div><div><p class="tile-num">{{ summary.total }}</p><p>Products</p></div></div>
+  <div class="tile"><div class="icon-badge ib-cyan">{{ icon('layers') }}</div><div><p class="tile-num">{{ summary.units }}</p><p>Units in stock</p></div></div>
+  <div class="tile tile-low"><div class="icon-badge ib-amber">{{ icon('alert') }}</div><div><p class="tile-num">{{ summary.low }}</p><p>Low stock</p></div></div>
+  <div class="tile tile-out"><div class="icon-badge ib-rose">{{ icon('x-circle') }}</div><div><p class="tile-num">{{ summary.out }}</p><p>Out of stock</p></div></div>
+  <div class="tile"><div class="icon-badge ib-green">{{ icon('clock') }}</div><div><p class="tile-num">{{ summary.reserved }}</p><p>Waiting for pickup</p></div></div>
 </div>
-<p class="muted">Low-stock email alerts: <b>{{ 'on (sent by Azure Monitor within about 10 minutes)' if email_on else 'off (no alert email set)' }}</b> · <a href="{{ url_for('owner_shelf_scan') }}">Shelf scan (YOLO)</a></p>
 
-<h2>Reservations waiting for pickup</h2>
-{% if waiting %}
-<div class="table-scroll">
-<table>
-  <thead><tr><th>Customer</th><th>Product</th><th class="num">Qty</th><th>Reserved on</th><th>Action</th></tr></thead>
-  <tbody>
-  {% for r in waiting %}
-    <tr>
-      <td>{{ r.customer_name }}<br><span class="muted">{{ r.customer_email }}</span></td>
-      <td>{{ r.product_name }}</td>
-      <td class="num">{{ r.quantity }}</td>
-      <td>{{ r.created_at[:10] }}</td>
-      <td class="actions">
-        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='pickup') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-          <button type="submit">Picked up</button>
-        </form>
-        <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='cancel') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-          <button type="submit" class="secondary">Cancel</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<div class="status-strip">
+  <p class="muted">Low-stock email alerts: <b>{{ 'on (sent by Azure Monitor within about 10 minutes)' if email_on else 'off (no alert email set)' }}</b></p>
+  <a href="{{ url_for('owner_shelf_scan') }}">Shelf scan (YOLO) →</a>
 </div>
-{% else %}
-<p>No reservations are waiting.</p>
-{% endif %}
 
-<h2>Reorder soon</h2>
-{% if low_stock %}
-<ul class="reorder">
-  {% for p in low_stock %}
-  <li><b>{{ p.name }}</b>: {{ p.stock }} left (reorder at {{ p.reorder_level }}) · {{ p.supplier }}</li>
-  {% endfor %}
-</ul>
-{% else %}
-<p>Nothing is running low.</p>
-{% endif %}
+<section class="panel">
+  <div class="panel-head"><h2>Reservations waiting for pickup <span class="count">{{ waiting|length }}</span></h2></div>
+  {% if waiting %}
+  <div class="table-scroll">
+  <table>
+    <thead><tr><th>Customer</th><th>Product</th><th class="num">Qty</th><th>Reserved on</th><th>Action</th></tr></thead>
+    <tbody>
+    {% for r in waiting %}
+      <tr>
+        <td><div class="product-cell"><span class="avatar">{{ r.customer_name[:1]|upper }}</span><div><b>{{ r.customer_name }}</b><span>{{ r.customer_email }}</span></div></div></td>
+        <td><div class="product-cell"><img class="thumb" src="{{ url_for('static', filename='img/products/' ~ r.sku ~ '.svg') }}" alt=""><b>{{ r.product_name }}</b></div></td>
+        <td class="num">{{ r.quantity }}</td>
+        <td>{{ r.created_at[:10] }}</td>
+        <td class="actions">
+          <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='pickup') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+            <button type="submit" class="success">Picked up</button>
+          </form>
+          <form method="post" action="{{ url_for('owner_reservation', reservation_id=r.id, action='cancel') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+            <button type="submit" class="danger">Cancel</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="panel-empty">No reservations are waiting.</p>
+  {% endif %}
+</section>
 
-<h2>All products</h2>
-<div class="table-scroll">
-<table>
-  <thead>
-    <tr><th>SKU</th><th>Product</th><th>Supplier</th><th class="num">Stock</th><th class="num">Reorder at</th><th>Status</th><th>Record a sale</th><th>Restock</th></tr>
-  </thead>
-  <tbody>
-  {% for p in products %}
-    {% set s = status_of(p) %}
-    <tr class="row-{{ s }}">
-      <td>{{ p.sku }}</td>
-      <td>{{ p.name }}</td>
-      <td>{{ p.supplier }}</td>
-      <td class="num">{{ p.stock }}</td>
-      <td class="num">{{ p.reorder_level }}</td>
-      <td><span class="pill pill-{{ s }}">{{ labels[s] }}</span></td>
-      <td>
-        <form method="post" action="{{ url_for('owner_sale') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-          <input type="hidden" name="sku" value="{{ p.sku }}">
-          <label class="sr-only" for="sale-{{ p.sku }}">Quantity sold</label>
-          <input id="sale-{{ p.sku }}" name="quantity" type="number" min="1" value="1">
-          <button type="submit">Sell</button>
-        </form>
-      </td>
-      <td>
-        <form method="post" action="{{ url_for('owner_restock') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
-          <input type="hidden" name="sku" value="{{ p.sku }}">
-          <label class="sr-only" for="restock-{{ p.sku }}">Quantity received</label>
-          <input id="restock-{{ p.sku }}" name="quantity" type="number" min="1" value="10">
-          <button type="submit" class="secondary">Add</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+<section class="panel">
+  <div class="panel-head"><h2>Reorder soon <span class="count">{{ low_stock|length }}</span></h2></div>
+  {% if low_stock %}
+  <div class="panel-body">
+    <ul class="reorder">
+      {% for p in low_stock %}
+      <li>
+        <img class="thumb" src="{{ url_for('static', filename='img/products/' ~ p.sku ~ '.svg') }}" alt="">
+        <div><b>{{ p.name }}</b><span>{{ p.stock }} left (reorder at {{ p.reorder_level }}) · {{ p.supplier }}</span></div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% else %}
+  <p class="panel-empty">Nothing is running low.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>All products <span class="count">{{ products|length }}</span></h2></div>
+  <div class="table-scroll">
+  <table>
+    <thead>
+      <tr><th>Product</th><th>Supplier</th><th class="num">Stock</th><th class="num">Reorder at</th><th>Status</th><th>Record a sale</th><th>Restock</th></tr>
+    </thead>
+    <tbody>
+    {% for p in products %}
+      {% set s = status_of(p) %}
+      <tr class="row-{{ s }}">
+        <td><div class="product-cell"><img class="thumb" src="{{ url_for('static', filename='img/products/' ~ p.sku ~ '.svg') }}" alt=""><div><b>{{ p.name }}</b><span>{{ p.sku }}</span></div></div></td>
+        <td>{{ p.supplier }}</td>
+        <td class="num"><b>{{ p.stock }}</b></td>
+        <td class="num">{{ p.reorder_level }}</td>
+        <td><span class="pill pill-{{ s }}">{{ labels[s] }}</span></td>
+        <td>
+          <form method="post" action="{{ url_for('owner_sale') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+            <input type="hidden" name="sku" value="{{ p.sku }}">
+            <label class="sr-only" for="sale-{{ p.sku }}">Quantity sold</label>
+            <input id="sale-{{ p.sku }}" name="quantity" type="number" min="1" value="1">
+            <button type="submit">Sell</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="{{ url_for('owner_restock') }}" class="inline"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+            <input type="hidden" name="sku" value="{{ p.sku }}">
+            <label class="sr-only" for="restock-{{ p.sku }}">Quantity received</label>
+            <input id="restock-{{ p.sku }}" name="quantity" type="number" min="1" value="10">
+            <button type="submit" class="secondary">Add</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
 {% endblock %}

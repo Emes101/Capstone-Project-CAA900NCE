@@ -36,28 +36,41 @@ You add `SONAR_TOKEN` in Part B.
 
 ---
 
-## Part B. Set up SonarQube Cloud (Clement, 15 minutes)
+## Part B. Set up SonarQube Cloud (15 minutes)
 
-1. Go to **https://sonarcloud.io** → **Log in** → **GitHub**, and sign in as **Emes101**.
-2. Click **+** (top right) → **Analyze new project** → **Import an organization**.
-   - GitHub asks where to install **SonarQube Cloud**. Choose your account **Emes101**, then **Only select repositories** → **Capstone-Project-CAA900NCE** → **Install**.
-   - On the organization page, keep the suggested key (it should be **emes101**). Choose the **Free** plan and click **Create organization**.
-3. Tick **Capstone-Project-CAA900NCE** → **Set up**.
-4. **"Choose your new code definition":** select **Previous version** → **Create project**.
-5. **Switch off Automatic Analysis.** This step is required, or the pipeline scan fails.
-   Project → **Administration** (bottom left) → **Analysis Method** → turn **Automatic Analysis** **off**.
-6. On the same page, under **"Supported analysis methods"**, click **GitHub Actions**. SonarQube Cloud shows a **SONAR_TOKEN** value. Copy it.
-7. GitHub → **Settings → Secrets and variables → Actions → New repository secret**:
-   - Name: `SONAR_TOKEN`
-   - Value: the token you copied
-8. **Check the two keys.** In SonarQube Cloud, open the project → **Information** (bottom of the left menu). Note the **Organization Key** and the **Project Key**. Our file `sonar-project.properties` expects:
-   ```
-   sonar.organization=emes101
-   sonar.projectKey=Emes101_Capstone-Project-CAA900NCE
-   ```
-   If yours are different, change these two lines in `sonar-project.properties` (in the v10 folder) before Part C.
+SonarQube Cloud must be installed on the GitHub account that **owns** the repository, and repository secrets can only be added by the owner. The team repository belongs to **Emes101** (Clement). If Clement is not available, Halimat scans **her own copy** of the repository: same code, same pipeline. The pipeline deploys only from the team repository, so the copy only tests and scans.
 
-> Optional: to give Halimat access, go to **Organization → Members → Add a member**.
+### B1. Halimat's copy of the repository (skip if Clement does Part B on Emes101)
+
+1. GitHub (signed in as **Halimatcd**) → **+** → **New repository** → name `Capstone-Project-CAA900NCE` → **Private** → do **not** add a README → **Create repository**.
+2. In Terminal:
+   ```bash
+   cd ~/Capstone-Project-CAA900NCE
+   git remote add halimat https://Halimatcd@github.com/Halimatcd/Capstone-Project-CAA900NCE.git
+   git push halimat main
+   ```
+
+### B2. Connect SonarQube Cloud
+
+Do this as the owner of the repository you scan: **Halimatcd** for her copy, or **Emes101** for the team repository.
+
+1. **https://sonarcloud.io** → **Log in** → **GitHub** (as that account).
+2. **+** → **Analyze new project** → **Import an organization** → on GitHub, install **SonarQube Cloud** on **that same account** → **Only select repositories** → **Capstone-Project-CAA900NCE** → **Install**.
+3. Keep the suggested organization key → **Free** plan → **Create organization**. Tick the repository → **Set up** → **Previous version** → **Create project**.
+4. **Switch off Automatic Analysis.** Project → **Administration** → **Analysis Method** → **Automatic Analysis: off**. This step is required.
+5. On the same page, click **GitHub Actions** and copy the **SONAR_TOKEN** value.
+6. Project → **Information**: note the **Organization Key** and the **Project Key**.
+
+### B3. Add the token and keys to that repository
+
+GitHub → that repository → **Settings** → **Secrets and variables** → **Actions**:
+
+- **Secrets** tab → **New repository secret**: `SONAR_TOKEN` = the token
+- **Variables** tab → **New repository variable**:
+  - `SONAR_ORGANIZATION` = the Organization Key (for example `halimatcd`)
+  - `SONAR_PROJECT_KEY` = the Project Key (for example `Halimatcd_Capstone-Project-CAA900NCE`)
+
+No file needs editing: the pipeline reads these values. A repository without `SONAR_TOKEN` (for example, the team repository until Clement adds it) still runs the tests and deploys; it only skips the scan.
 
 ---
 
@@ -82,9 +95,12 @@ cp ~/Downloads/stockwise-final-v10/sonar-project.properties .
 git add .github/workflows/deploy.yml sonar-project.properties
 git commit -m "Add SonarQube Cloud scan to the CI/CD pipeline"
 git -c credential.helper= push origin main
+git -c credential.helper= push halimat main
 ```
 
-At the push prompt: **Username** `Halimatcd`. **Password**: your GitHub token (classic, with the **repo** and **workflow** ticks).
+At the push prompt: **Username** `Halimatcd`. **Password**: your GitHub token (classic, with the **repo** and **workflow** ticks). Skip the `push halimat` line if you scan the team repository instead.
+
+`push origin` deploys from the team repository; `push halimat` runs the scan in Halimat's copy. Look at the **Actions** tab of the repository that has `SONAR_TOKEN` for the scan.
 
 1. GitHub → **Actions** → the run **"Add SonarQube Cloud scan…"**. Wait for the **Test and SonarQube scan** job to turn green (3 to 5 minutes). The **Deploy to Azure** job then redeploys the current version.
 2. **Screenshot 1 (successful scan):** open the green job and expand the **SonarQube Cloud scan** step. Capture the end of the log, which shows `ANALYSIS SUCCESSFUL` and a link to the dashboard.
@@ -125,6 +141,7 @@ You must see **131 passed**. If `.venv` does not exist, run `python3 -m venv .ve
 git add -A
 git commit -m "v10: security fixes, YOLO shelf scan on the website, low-stock email via Azure Monitor"
 git -c credential.helper= push origin main
+git -c credential.helper= push halimat main
 ```
 
 GitHub → **Actions** → watch the new run. **Test and SonarQube scan** takes about 4 minutes, and **Deploy to Azure** about 10 minutes. Both must turn green.
@@ -196,9 +213,10 @@ Open http://localhost:5001, and sign in as the owner at http://localhost:5001/ow
 
 | What you see | Fix |
 |---|---|
-| Scan step: `You are running CI analysis while Automatic Analysis is enabled` | Part B, step 5: switch Automatic Analysis off, then **Run workflow** again. |
-| Scan step: `Not authorized` or `Project not found` | Check `SONAR_TOKEN` (Part B, step 7) and the two keys in `sonar-project.properties` (step 8). |
-| Scan step: `Set the SONAR_TOKEN env variable` | The `SONAR_TOKEN` secret is missing (Part B, step 7). |
+| Scan step: `You are running CI analysis while Automatic Analysis is enabled` | Part B2, step 4: switch Automatic Analysis off, then **Run workflow** again. |
+| Scan step: `Not authorized` or `Project not found` | Check `SONAR_TOKEN`, `SONAR_ORGANIZATION` and `SONAR_PROJECT_KEY` (Part B3) against the project's **Information** page. |
+| The run summary says "SonarQube scan skipped" | That repository has no `SONAR_TOKEN` secret (Part B3). |
+| Repository missing on the SonarQube install screen | SonarQube Cloud was installed on a different GitHub account. Install it on the account that owns the repository (Part B2, step 2), or add the repository under GitHub → Settings → Applications → SonarQube Cloud → Configure. |
 | Push: `refusing to allow a Personal Access Token … workflow` | Your token needs the **workflow** tick. Make a new classic token. |
 | Push: `rejected … fetch first` | Run `git pull`, then push again. |
 | Deploy: `MissingSubscriptionRegistration` | Clement runs this in Cloud Shell: `az provider register --namespace Microsoft.Insights --wait`. Then **Run workflow** again. |

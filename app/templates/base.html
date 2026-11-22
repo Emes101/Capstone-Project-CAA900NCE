@@ -1,52 +1,71 @@
+{% from "_icons.html" import icon %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="StockWise Solutions: check what is in stock at Michael Chen's store and reserve items for pickup.">
   <title>{% block title %}StockWise{% endblock %} · StockWise Solutions</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/logo.svg') }}" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
   {# Owner styling only for the owner, or for the owner sign-in page before anyone signs in. #}
   {% set owner_area = request.endpoint and request.endpoint.startswith('owner') and (is_owner or not user) %}
-  <header class="topbar">
+  <header class="topbar{{ ' owner' if owner_area }}">
     <div class="wrap topbar-inner">
-      <a class="brand" href="{{ url_for('owner') if owner_area else url_for('landing') }}">StockWise <span>{{ 'Owner' if owner_area else 'Solutions' }}</span></a>
-      {# Customers never see a link to the owner area. The owner opens /owner directly (bookmark it). #}
+      <a class="brand" href="{{ url_for('owner') if owner_area else url_for('landing') }}">
+        <img src="{{ url_for('static', filename='img/logo.svg') }}" alt="">StockWise <span>{{ 'Owner' if owner_area else 'Solutions' }}</span>
+      </a>
       {% if owner_area %}
-      <nav>
-        <span class="area-label">Owner area{% if user %} · {{ user.name }}{% endif %}</span>
+      <nav aria-label="Owner">
+        <span class="area-label">Owner area</span>
         {% if is_owner %}<a href="{{ url_for('owner') }}">Dashboard</a><a href="{{ url_for('owner_shelf_scan') }}">Shelf scan</a>{% endif %}
         <a href="{{ url_for('customer') }}" target="_blank" rel="noopener">View shop as a customer</a>
+        {% if user %}<span class="user-chip"><span class="avatar">{{ user.name[:1]|upper }}</span>{{ user.name }}</span>{% endif %}
       </nav>
       {% else %}
       {# Customers never see a link to the owner area. The owner bookmarks /owner/login. #}
-      <nav class="account-nav">
+      <nav class="account-nav" aria-label="Account">
         {% if user %}
         <a href="{{ url_for('customer') }}">Shop</a>
         {% if not is_owner %}<a href="{{ url_for('my_reservations') }}">My reservations</a>{% endif %}
-        <span class="area-label signed-in">Signed in as {{ user.name }}</span>
+        <span class="user-chip" title="Signed in as {{ user.name }}"><span class="avatar">{{ user.name[:1]|upper }}</span>Signed in as {{ user.name }}</span>
         <form method="post" action="{{ url_for('logout') }}" class="inline-nav"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}"><button type="submit" class="link-button">Sign out</button></form>
         {% else %}
         <a href="{{ url_for('login') }}">Sign in</a>
-        <a href="{{ url_for('signup') }}">Sign up</a>
+        <a href="{{ url_for('signup') }}" class="nav-cta">Sign up</a>
         {% endif %}
       </nav>
       {% endif %}
     </div>
   </header>
 
-  <main class="wrap">
+  <main>
     {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for category, message in messages %}
+      {% if messages %}
+      <div class="wrap flashes">
+        {% for category, message in messages %}
         <p class="flash flash-{{ category }}" role="status">{{ message }}</p>
-      {% endfor %}
+        {% endfor %}
+      </div>
+      {% endif %}
     {% endwith %}
-    {% block content %}{% endblock %}
+    {% block hero %}{% endblock %}
+    <div class="wrap">
+      {% block content %}{% endblock %}
+    </div>
   </main>
 
-  <footer class="wrap footer">
-    CAA900 capstone · StockWise Solutions · Sample data only
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <span class="brand"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="">StockWise</span>
+      <span>Michael Chen's electronics &amp; office supplies · CAA900 capstone · Sample data only</span>
+    </div>
   </footer>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>

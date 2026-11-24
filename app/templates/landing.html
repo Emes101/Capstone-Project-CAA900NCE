@@ -19,7 +19,7 @@
       <ul class="trust">
         <li><b>4</b><span>product categories</span></li>
         <li><b>Live</b><span>stock after every sale</span></li>
-        <li><b>Free</b><span>to reserve, pay in store</span></li>
+        <li><b>{{ '20%' if payments_on else 'Free' }}</b><span>{{ 'deposit online, rest in store' if payments_on else 'to reserve, pay in store' }}</span></li>
       </ul>
     </div>
     <img class="hero-art" src="{{ url_for('static', filename='img/hero.svg') }}" alt="Illustration of a store shelf with electronics and office supplies, and live stock badges" width="560" height="460">
@@ -48,7 +48,7 @@
     <div class="feature">
       <div class="icon-badge ib-green">{{ icon('bag') }}</div>
       <h3>Reserve for pickup</h3>
-      <p>Hold up to five units with one click. We keep them for you at the counter, and you pay when you collect.</p>
+      <p>Hold up to five units with one click. We keep them for you at the counter{% if payments_on %}: pay a small deposit online, and the rest when you collect{% else %}, and you pay when you collect{% endif %}.</p>
     </div>
   </div>
 </section>

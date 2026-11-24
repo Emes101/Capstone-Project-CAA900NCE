@@ -10,7 +10,7 @@
     <img src="{{ url_for('static', filename='img/hero.svg') }}" alt="">
     <ul>
       <li>Exact units on the shelf, updated after every sale</li>
-      <li>Reserve up to five units and pay in store</li>
+      <li>Reserve up to five units{{ ' with a small online deposit' if payments_on else ' and pay in store' }}</li>
     </ul>
   </div>
   <div class="auth-form">

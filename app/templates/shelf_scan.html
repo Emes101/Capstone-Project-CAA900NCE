@@ -5,7 +5,7 @@
 <div class="owner-head">
   <div>
     <h1>Shelf scan</h1>
-    <p>A YOLO model counts the products in a shelf photo and compares them with the stock in the app. The photo is not saved.</p>
+    <p>A YOLO model counts the products in a shelf photo and compares them with the stock in the app. Then update the inventory in one click. The photo is not saved.</p>
   </div>
   <a class="btn btn-outline" href="{{ url_for('owner') }}">Back to dashboard</a>
 </div>
@@ -14,7 +14,7 @@
   <label class="dropzone" id="dropzone" for="photo">
     {{ icon('upload') }}
     <b>Drop a shelf photo here, or click to choose one</b>
-    <span>JPG or PNG, up to 10 MB. It recognises our wireless mice and keyboards; other objects are listed too.</span>
+    <span>JPG or PNG, up to 10 MB. It recognises our wireless mice and keyboards; other objects can be added as new products.</span>
     <img class="preview" id="preview" alt="" hidden>
     <input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required>
   </label>
@@ -29,22 +29,36 @@
   <div class="panel-head"><h2>Result: {{ result.total }} object{{ '' if result.total == 1 else 's' }} found</h2></div>
   <div class="panel-body scan-result">
     <img src="{{ result.image }}" alt="The uploaded shelf photo with a box around each object YOLO found">
+    <form method="post" action="{{ url_for('owner_shelf_scan_apply') }}" class="scan-apply"><input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token() }}">
+    <input type="hidden" name="items" value="{{ result.rows|length }}">
     <div class="table-scroll">
     <table>
-      <thead><tr><th>Object</th><th class="num">In photo</th><th>Our product</th><th class="num">App stock</th><th>Check</th></tr></thead>
+      <thead><tr><th>Update</th><th>Object</th><th class="num">In photo</th><th>Our product</th><th class="num">App stock</th><th>Check</th><th class="num">New stock</th><th class="num">Price (new items)</th></tr></thead>
       <tbody>
       {% for r in result.rows %}
+        {% set i = loop.index0 %}
         <tr>
-          <td><b>{{ r.object }}</b></td>
+          <td><input type="checkbox" class="tick" id="item-{{ i }}-apply" name="item-{{ i }}-apply" {{ 'checked' if r.tick }} aria-label="Update {{ r.object }}">
+            <input type="hidden" name="item-{{ i }}-label" value="{{ r.object }}"></td>
+          <td><label for="item-{{ i }}-apply"><b>{{ r.object }}</b></label></td>
           <td class="num">{{ r.seen }}</td>
-          <td>{{ r.product or '–' }}</td>
+          <td>{% if r.product %}{{ r.product }}{% else %}<span class="pill pill-new">New product</span>{% endif %}</td>
           <td class="num">{{ r.expected if r.expected is not none else '–' }}</td>
           <td>{% if r.ok is none %}<span class="muted">{{ r.note }}</span>{% else %}<span class="pill pill-{{ 'in' if r.ok else 'low' }}">{{ r.note }}</span>{% endif %}</td>
+          <td class="num"><label class="sr-only" for="item-{{ i }}-count">New stock for {{ r.object }}</label>
+            <input class="mini" id="item-{{ i }}-count" name="item-{{ i }}-count" type="number" min="0" max="10000" value="{{ r.seen }}"></td>
+          <td class="num">{% if r.product %}<span class="muted">–</span>{% else %}<label class="sr-only" for="item-{{ i }}-price">Price for {{ r.object }}</label>
+            <input class="mini price" id="item-{{ i }}-price" name="item-{{ i }}-price" type="number" min="0.01" step="0.01" placeholder="$0.00">{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
     </div>
+    <div class="apply-bar">
+      <p class="muted">Ticked rows: existing products get the <b>New stock</b> number; new objects are added as products in <b>Scanned items</b> (enter a price).</p>
+      <button type="submit" class="success">{{ icon('box') }} Update inventory</button>
+    </div>
+    </form>
   </div>
 </section>
 {% endif %}

@@ -9,11 +9,11 @@ import json
 import logging
 
 from pymongo import ReturnDocument
-from pymongo.errors import BulkWriteError, PyMongoError
+from pymongo.errors import BulkWriteError, DuplicateKeyError, PyMongoError
 
-from inventory import (DATA_FILE, STATUS_LABELS, Inventory,
-                       StockError, check_new_status, check_sku, new_reservation, now_iso,
-                       reservation_view)
+from inventory import (DATA_FILE, RESERVED, STATUS_LABELS, Inventory,
+                       StockError, check_can_pay, check_new_status, check_sku, new_reservation,
+                       now_iso, reservation_view)
 
 
 log = logging.getLogger("stockwise.inventory")
@@ -23,6 +23,7 @@ class MongoInventory:
     status = staticmethod(Inventory.status)
     _check_quantity = staticmethod(Inventory._check_quantity)
     _check_reserve_quantity = classmethod(Inventory._check_reserve_quantity.__func__)
+    _check_count = staticmethod(Inventory._check_count)
 
     def __init__(self, collection):
         self.products = collection
@@ -129,6 +130,26 @@ class MongoInventory:
             raise StockError(f"Unknown product: {sku}")
         return self._clean(updated)
 
+    def set_stock(self, sku, count):
+        sku = check_sku(sku)
+        count = self._check_count(count)
+        updated = self.products.find_one_and_update(
+            {"sku": sku}, {"$set": {"stock": count}}, return_document=ReturnDocument.AFTER)
+        if updated is None:
+            raise StockError(f"Unknown product: {sku}")
+        return self._clean(updated)
+
+    def add_product(self, product):
+        doc = dict(product)  # insert_one adds _id to the dict it is given
+        sku = check_sku(doc.get("sku"))
+        if self.products.find_one({"sku": sku}, {"_id": 1}):
+            raise StockError(f"A product with SKU {sku} already exists.")
+        try:
+            self.products.insert_one(doc)
+        except DuplicateKeyError as error:
+            raise StockError(f"A product with SKU {sku} already exists.") from error
+        return self._clean(doc)
+
     # ---------- Reservations ----------
     # Each reservation is stored in its product document, so one atomic update
     # both takes the units out of stock and saves the reservation.
@@ -160,6 +181,40 @@ class MongoInventory:
                     views.append(reservation_view(doc, r))
         return sorted(views, key=lambda v: v["created_at"], reverse=True)
 
+    def _find(self, reservation_id):
+        """(product, reservation) for an ID, or (None, None)."""
+        if not isinstance(reservation_id, str):
+            return None, None
+        doc = self.products.find_one({"reservations.id": reservation_id}, {"_id": 0})
+        reservation = next((r for r in (doc or {}).get("reservations", []) if r["id"] == reservation_id), None)
+        return doc, reservation
+
+    def reservation(self, reservation_id, customer_email=None):
+        doc, reservation = self._find(reservation_id)
+        if reservation is None or (customer_email is not None and reservation["customer_email"] != customer_email):
+            raise StockError("Reservation not found.")
+        return reservation_view(doc, reservation)
+
+    def mark_deposit_paid(self, reservation_id, customer_email, payment_id, amount_cents):
+        doc, reservation = self._find(reservation_id)
+        if reservation is None:
+            raise StockError("Reservation not found.")
+        check_can_pay(reservation, customer_email)
+        # One atomic update, only while the reservation is waiting and unpaid.
+        updated = self.products.find_one_and_update(
+            {"sku": doc["sku"], "reservations": {"$elemMatch": {
+                "id": reservation_id, "status": RESERVED, "deposit_paid": {"$ne": True}}}},
+            {"$set": {"reservations.$.deposit_paid": True,
+                      "reservations.$.deposit_cents": int(amount_cents),
+                      "reservations.$.payment_id": str(payment_id),
+                      "reservations.$.updated_at": now_iso()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            raise StockError("This reservation was just changed. Please refresh the page.")
+        product = self._clean(updated)
+        return reservation_view(product, next(r for r in product["reservations"] if r["id"] == reservation_id))
+
     def set_reservation_status(self, reservation_id, new_status, customer_email=None):
         if not isinstance(reservation_id, str):
             raise StockError("Reservation not found.")
@@ -174,7 +229,7 @@ class MongoInventory:
         # Only succeeds if the reservation is still "reserved", so a reservation
         # can never be cancelled twice (which would add the units back twice).
         updated = self.products.find_one_and_update(
-            {"sku": doc["sku"], "reservations": {"$elemMatch": {"id": reservation_id, "status": "reserved"}}},
+            {"sku": doc["sku"], "reservations": {"$elemMatch": {"id": reservation_id, "status": RESERVED}}},
             update,
             return_document=ReturnDocument.AFTER,
         )

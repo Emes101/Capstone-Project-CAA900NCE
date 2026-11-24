@@ -1,4 +1,4 @@
-// StockWise Solutions infrastructure (v10).
+// StockWise Solutions infrastructure (v11: adds the Stripe test key for online deposits).
 // - App Service plan (Linux) and web app that run our Flask app.
 // - Key Vault that holds every secret. The web app reads them with its own
 //   managed identity through Key Vault references, so no secret value is
@@ -45,6 +45,10 @@ param ownerPassword string = ''
 @description('Key that signs the session cookie.')
 @secure()
 param flaskSecretKey string = ''
+
+@description('Stripe TEST secret key (sk_test_...) for online deposits. Stored in Key Vault. Empty = pay at pickup.')
+@secure()
+param stripeSecretKey string = ''
 
 @description('Email address that receives the 5xx error alert. Empty = no alert.')
 param alertEmail string = ''
@@ -183,6 +187,14 @@ resource flaskKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!em
   }
 }
 
+resource stripeKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(stripeSecretKey)) {
+  parent: vault
+  name: 'stripe-secret-key'
+  properties: {
+    value: stripeSecretKey
+  }
+}
+
 // ---------- App settings ----------
 // This list replaces ALL app settings on every deployment, so every setting
 // the app needs must be here.
@@ -207,6 +219,10 @@ var flaskKeySettings = !empty(flaskSecretKey) ? {
   FLASK_SECRET_KEY: '@Microsoft.KeyVault(SecretUri=${flaskKeySecret!.properties.secretUri})'
 } : {}
 
+var stripeSettings = !empty(stripeSecretKey) ? {
+  STRIPE_SECRET_KEY: '@Microsoft.KeyVault(SecretUri=${stripeKeySecret!.properties.secretUri})'
+} : {}
+
 // Low-stock alerts are emailed by Azure Monitor (rule below) when an alert email is set.
 var alertSettings = !empty(alertEmail) ? {
   LOW_STOCK_ALERTS: 'on'
@@ -217,7 +233,7 @@ resource appSettings 'Microsoft.Web/sites/config@2023-12-01' = {
   name: 'appsettings'
   // Each Key Vault reference above makes this wait for the vault and its
   // access policy, so the app can read the secrets as soon as it restarts.
-  properties: union(baseSettings, databaseSettings, ownerSettings, flaskKeySettings, alertSettings)
+  properties: union(baseSettings, databaseSettings, ownerSettings, flaskKeySettings, stripeSettings, alertSettings)
 }
 
 // ---------- Alert: email when the site returns server errors ----------

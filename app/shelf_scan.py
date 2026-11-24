@@ -15,6 +15,7 @@ every product would need our own training photos.
 import base64
 import io
 import json
+import re
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -33,6 +34,28 @@ COCO_TO_SKU = {
     "mouse": "CP-4001",      # Wireless mouse
     "keyboard": "CP-4002",   # Mechanical keyboard
 }
+
+# Prefix for products the owner adds from a scan, e.g. "cup" -> "YO-CUP".
+SCANNED_SKU_PREFIX = "YO-"
+# Things YOLO knows that a store does not sell: not ticked for update by default.
+NOT_STOCK = {"person", "chair", "couch", "bed", "dining table", "toilet", "sink",
+             "potted plant", "refrigerator", "oven", "car", "dog", "cat", "bird"}
+
+
+def scanned_sku(label):
+    """SKU for a product created from a scan: "cell phone" -> "YO-CELL-PHONE"."""
+    return SCANNED_SKU_PREFIX + re.sub(r"[^A-Z0-9]+", "-", label.upper()).strip("-")
+
+
+def find_product(label, products, mapping=COCO_TO_SKU):
+    """The product a YOLO label belongs to: our mapping, a product made from an
+    earlier scan, or a product with the same name. None if there is none."""
+    by_sku = {p["sku"]: p for p in products}
+    for sku in (mapping.get(label), scanned_sku(label)):
+        if sku in by_sku:
+            return by_sku[sku]
+    return next((p for p in products if p.get("name", "").strip().lower() == label.lower()), None)
+
 
 class ScanError(ValueError):
     """A problem with the uploaded photo that the user can fix."""
@@ -129,14 +152,16 @@ def detect(image, confidence=0.35):
 
 def compare(counts, products, mapping=COCO_TO_SKU):
     """Rows comparing what the photo shows with the stock the app expects."""
-    by_sku = {p["sku"]: p for p in products}
     rows = []
     for obj in sorted(set(counts) | set(mapping)):
         seen = counts.get(obj, 0)
-        product = by_sku.get(mapping.get(obj, ""))
+        product = find_product(obj, products, mapping)
+        # Ticked for "update inventory" by default: seen in the photo and sold in a store.
+        tick = seen > 0 and obj not in NOT_STOCK
         if product is None:
             rows.append({"object": obj, "seen": seen, "product": None, "expected": None,
-                         "note": "Not one of our products", "ok": None})
+                         "note": "Not one of our products", "ok": None,
+                         "sku": None, "tick": tick})
             continue
         expected = product["stock"]
         if seen == expected:
@@ -146,7 +171,8 @@ def compare(counts, products, mapping=COCO_TO_SKU):
         else:
             note, ok = f"Check: {seen - expected} more than the app shows", False
         rows.append({"object": obj, "seen": seen, "product": product["name"],
-                     "expected": expected, "note": note, "ok": ok})
+                     "expected": expected, "note": note, "ok": ok,
+                     "sku": product["sku"], "tick": tick})
     return rows
 
 

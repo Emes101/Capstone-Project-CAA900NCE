@@ -5,9 +5,12 @@
 <div class="page-head">
   <div>
     <h1>Is it in stock?</h1>
-    <p>Live stock at Michael's store. Reserve items now and pay when you pick them up.</p>
+    <p>Live stock at Michael's store. {% if payments_on %}Reserve now with a 20% deposit paid online, and pay the rest at pickup.{% else %}Reserve items now and pay when you pick them up.{% endif %}</p>
   </div>
 </div>
+{% if payments_on and not is_owner %}
+<div class="pay-banner">{{ icon('shield') }}<p><b>Secure deposit with Stripe (test mode).</b> You pay on Stripe's own page; we never see your card. For the demo, use the test card <b>{{ test_card }}</b>, any future date and any 3-digit code.</p></div>
+{% endif %}
 
 <form class="search" method="get" action="{{ url_for('customer') }}" role="search">
   {{ icon('search') }}
@@ -29,7 +32,7 @@
   {% set s = 'in' if p.status == 'In stock' else ('low' if p.status == 'Low stock' else 'out') %}
   <li class="card">
     <div class="card-media">
-      <img src="{{ url_for('static', filename='img/products/' ~ p.sku ~ '.svg') }}" alt="{{ p.name }}" loading="lazy" width="240" height="160">
+      <img src="{{ url_for('static', filename=product_img(p.sku)) }}" alt="{{ p.name }}" loading="lazy" width="240" height="160">
       <p class="pill pill-{{ s }}">{{ p.status }}</p>
     </div>
     <div class="card-body">
@@ -45,7 +48,7 @@
         <input type="hidden" name="sku" value="{{ p.sku }}">
         <label for="qty-{{ p.sku }}">Qty</label>
         <input id="qty-{{ p.sku }}" name="quantity" type="number" min="1" max="{{ [p.stock, max_reserve]|min }}" value="1">
-        <button type="submit">Reserve for pickup</button>
+        <button type="submit">{{ 'Reserve & pay deposit' if payments_on else 'Reserve for pickup' }}</button>
       </form>
       {% elif p.stock <= 0 %}
       <p class="sold-out-note">Out of stock: check back after the next delivery.</p>

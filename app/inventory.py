@@ -66,6 +66,10 @@ def reservation_view(product, reservation):
         "customer_name": reservation["customer_name"],
         "created_at": reservation["created_at"],
         "updated_at": reservation["updated_at"],
+        # Online deposit (payments.py). Older reservations have no deposit fields.
+        "deposit_paid": bool(reservation.get("deposit_paid")),
+        "deposit_cents": reservation.get("deposit_cents", 0),
+        "payment_id": reservation.get("payment_id", ""),
     }
 
 
@@ -74,6 +78,16 @@ def check_sku(sku):
     if not isinstance(sku, str) or not sku:
         raise StockError(f"Unknown product: {sku}")
     return sku
+
+
+def check_can_pay(reservation, customer_email):
+    """A customer may pay the deposit only for their own reservation, once, while it is waiting."""
+    if reservation["customer_email"] != customer_email:
+        raise StockError("Reservation not found.")
+    if reservation["status"] != RESERVED:
+        raise StockError("This reservation is " + RESERVATION_LABELS[reservation["status"]].lower() + ".")
+    if reservation.get("deposit_paid"):
+        raise StockError("The deposit for this reservation is already paid.")
 
 
 def check_new_status(reservation, new_status, customer_email=None):
@@ -183,6 +197,29 @@ class Inventory:
             product["stock"] += quantity
             return product
 
+    def set_stock(self, sku, count):
+        """Set the stock to a counted number (shelf scan)."""
+        count = self._check_count(count)
+        with self._lock:
+            product = self.get(sku)
+            product["stock"] = count
+            return product
+
+    def add_product(self, product):
+        """Add a new product (shelf scan). Its SKU must be new."""
+        with self._lock:
+            sku = check_sku(product.get("sku"))
+            if sku in self._products:
+                raise StockError(f"A product with SKU {sku} already exists.")
+            self._products[sku] = dict(product)
+            return self._products[sku]
+
+    @staticmethod
+    def _check_count(count):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise StockError("Stock must be a whole number, 0 or more.")
+        return count
+
     # ---------- Reservations ----------
 
     def reserve(self, sku, quantity, customer_email, customer_name):
@@ -213,6 +250,25 @@ class Inventory:
             and (status is None or r["status"] == status)
         ]
         return sorted(views, key=lambda v: v["created_at"], reverse=True)
+
+    def reservation(self, reservation_id, customer_email=None):
+        """One reservation view. Customers (customer_email set) only find their own."""
+        for product, reservation in self._all_pairs():
+            if reservation["id"] == reservation_id and \
+                    (customer_email is None or reservation["customer_email"] == customer_email):
+                return reservation_view(product, reservation)
+        raise StockError("Reservation not found.")
+
+    def mark_deposit_paid(self, reservation_id, customer_email, payment_id, amount_cents):
+        """Record a deposit that Stripe confirmed as paid."""
+        with self._lock:
+            for product, reservation in self._all_pairs():
+                if reservation["id"] == reservation_id:
+                    check_can_pay(reservation, customer_email)
+                    reservation.update(deposit_paid=True, deposit_cents=int(amount_cents),
+                                       payment_id=str(payment_id), updated_at=now_iso())
+                    return reservation_view(product, reservation)
+        raise StockError("Reservation not found.")
 
     def set_reservation_status(self, reservation_id, new_status, customer_email=None):
         """Mark picked up or cancelled. Cancelling puts the units back into stock.

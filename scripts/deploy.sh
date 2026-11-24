@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys StockWise (v10) from Azure Cloud Shell (Bash), or from macOS/Linux after `az login`.
+# Deploys StockWise (v11) from Azure Cloud Shell (Bash), or from macOS/Linux after `az login`.
 # It does the same as our GitHub Actions workflow: Bicep first, then the app code.
 #
 # Usage, from the project folder:   bash scripts/deploy.sh
@@ -45,8 +45,16 @@ fi
 if [ -z "${ALERT_EMAIL:-}" ]; then
   read -r -p "Email for alerts: server errors and low stock (press Enter to skip): " ALERT_EMAIL
 fi
+if [ -z "${STRIPE_SECRET_KEY:-}" ]; then
+  read -r -s -p "Stripe TEST secret key, sk_test_... (hidden; press Enter to skip): " STRIPE_SECRET_KEY
+  echo
+fi
+case "$STRIPE_SECRET_KEY" in
+  ""|sk_test_*|rk_test_*) ;;
+  *) echo "Only a Stripe TEST key (sk_test_...) is allowed. Nothing was deployed."; exit 1 ;;
+esac
 # infra/main.bicepparam reads these values.
-export OWNER_EMAIL OWNER_PASSWORD FLASK_SECRET_KEY ALERT_EMAIL
+export OWNER_EMAIL OWNER_PASSWORD FLASK_SECRET_KEY ALERT_EMAIL STRIPE_SECRET_KEY
 
 # ---------- 1. Azure services used by Key Vault and monitoring ----------
 echo

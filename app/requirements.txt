@@ -5,3 +5,4 @@ azure-monitor-opentelemetry==1.*
 onnxruntime==1.*
 numpy==2.*
 pillow>=11,<14
+stripe==17.*

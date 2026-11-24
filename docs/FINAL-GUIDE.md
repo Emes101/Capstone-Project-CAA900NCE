@@ -31,6 +31,7 @@ GitHub → **Capstone-Project-CAA900NCE** → **Settings** → **Secrets and var
 | `OWNER_PASSWORD` | The owner password, 12 or more characters. If you forgot it, choose a new one: the app updates it at the next deployment. |
 | `FLASK_SECRET_KEY` | A long random value. On a Mac: `python3 -c "import secrets; print(secrets.token_hex(32))"` |
 | `ALERT_EMAIL` | The email that receives the **low-stock** and **server-error** alerts |
+| `STRIPE_SECRET_KEY` | Stripe **test** secret key (`sk_test_...`) for the online deposit. Stripe dashboard → **Developers → API keys** (Test mode on). Optional: without it, customers pay at pickup. A live key (`sk_live_`) is refused. |
 
 You add `SONAR_TOKEN` in Part B.
 
@@ -184,10 +185,13 @@ If Chrome shows the red warning, use **Microsoft Edge**, or click **Details → 
 |---|---|
 | `/api/health` | `"storage": "database"` |
 | Sign up as a customer, then reserve **2 × HD webcam** | **My reservations** shows **Waiting for pickup** |
-| Cancel a reservation | Status **Cancelled**, and the stock goes back up |
+| `/api/health` | `"payments": "stripe-test"` (online deposit is on) |
+| Reserve an item | Stripe's payment page opens, showing a **20% deposit** in CAD. Pay with **4242 4242 4242 4242**, any future date, any 3-digit code. You come back to **My reservations** with **Paid $…** |
+| Cancel a reservation | Status **Cancelled**, the stock goes back up, and a paid deposit is **refunded** (see Stripe → Transactions) |
 | `/owner` as a customer | **"This area is for the store owner"** |
 | `/owner/login` as the owner | The dashboard says **Low-stock email alerts: on**, and the top bar shows **Shelf scan** |
 | **Shelf scan**: take a phone photo of a desk with a **computer mouse and keyboard**, then upload it | The photo with labelled boxes, and a table: *keyboard 1, mouse 1, Check: … not on this shelf* |
+| On the scan result, tick the rows, type a **price** for each **New product**, and click **Update inventory** | The dashboard says *Stock updated …* and *New products added …*. New products appear in **All products** (SKU `YO-…`, category **Scanned items**) and in the shop. Scanning again updates them instead of adding copies. |
 | Sell an **In stock** item down to its **Reorder at** number (for example, if 18 are in stock and the reorder level is 6, sell 12) | Within about 10 minutes, `ALERT_EMAIL` gets **"Fired: Sev3 Azure Monitor Alert StockWise low stock"**, with the product name. Check junk mail. |
 | Restock the item | Your demo data is back to normal |
 
@@ -223,4 +227,6 @@ Open http://localhost:5001, and sign in as the owner at http://localhost:5001/ow
 | Site shows **Application Error** after deploying | Wait 3 minutes (the first start installs packages). If it is still there, go to **stockwise-ebapp → Log stream** and send us the last 20 lines. |
 | Dashboard says alerts **off** | The `ALERT_EMAIL` secret is empty. Add it (Part A) and run the workflow again. |
 | No low-stock email after 20 minutes | Portal → **stockwise-logs → Logs** → run `AppTraces \| where Message startswith "LOW_STOCK"`. If rows appear, check **Monitor → Alerts**. If no rows appear, send us a screenshot. |
+| Reserving does not open Stripe | `/api/health` says `"payments": "off"`: add the `STRIPE_SECRET_KEY` secret (Part A) and run the workflow again. |
+| Stripe page says the key is invalid | Copy the **Secret key** again from Stripe (Test mode), update the GitHub secret, and run the workflow again. |
 | Shelf scan finds nothing | Use a well-lit photo, taken from the front, with the mouse and keyboard clearly visible and not too small. |

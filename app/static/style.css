@@ -384,3 +384,18 @@ button svg, .btn svg { width: 18px; height: 18px; flex: none; }
   .panel { overflow-x: auto; }
   .panel table { min-width: 560px; }
 }
+
+/* Stripe test-mode deposit */
+.pay-banner { display: flex; gap: 12px; align-items: flex-start; background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3; border-radius: 14px; padding: 12px 16px; margin: 0 0 18px; }
+.pay-banner svg { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.pay-banner p { margin: 0; font-size: .92rem; }
+td form.inline + form.inline { margin-left: 6px; }
+.product-cell .avatar { color: #fff; font-size: .8rem; flex: none; }
+
+/* Shelf scan: update inventory */
+.scan-apply table input.mini { width: 84px; padding: 6px 8px; text-align: right; }
+.scan-apply table input.price { width: 96px; }
+.scan-apply input.tick { width: 18px; height: 18px; accent-color: var(--primary); }
+.pill-new { background: #EEF2FF; color: #4338CA; }
+.apply-bar { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; }
+.apply-bar p { margin: 0; max-width: 620px; font-size: .9rem; }

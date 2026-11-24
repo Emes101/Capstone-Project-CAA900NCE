@@ -85,6 +85,7 @@ jobs:
       OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
       FLASK_SECRET_KEY: ${{ secrets.FLASK_SECRET_KEY }}
       ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }} # Stripe TEST key; optional (empty = pay at pickup)
       RUN_NUMBER: ${{ github.run_number }}
     steps:
       - name: Check out the code
@@ -100,6 +101,12 @@ jobs:
             echo "::error::Add these GitHub secrets before deploying:$missing (Settings > Secrets and variables > Actions)."
             exit 1
           fi
+          # Online deposits accept Stripe TEST keys only, so real money can never move.
+          case "$STRIPE_SECRET_KEY" in
+            "") echo "::notice::No STRIPE_SECRET_KEY secret: online deposits are off (customers pay at pickup)." ;;
+            sk_test_*|rk_test_*) echo "Stripe test key found: online deposits will be on." ;;
+            *) echo "::error::STRIPE_SECRET_KEY must be a Stripe TEST key (starts with sk_test_)."; exit 1 ;;
+          esac
 
       - name: Sign in to Azure (OIDC)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -164,5 +171,6 @@ jobs:
             echo "### StockWise is live"
             echo "- Landing page: https://$HOST/"
             echo "- Owner sign-in: https://$HOST/owner/login"
+            echo "- Health (shows payments: stripe-test or off): https://$HOST/api/health"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Live at https://$HOST/"

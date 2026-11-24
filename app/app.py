@@ -5,10 +5,11 @@ One app serves both views and a small API:
   /signup          customers create an account (always a customer account)
   /login           customer sign-in
   /shop            signed-in customers search products, see units in stock and reserve
-  /reservations    a customer's reservations (cancel while waiting for pickup)
+  /reservations    a customer's reservations (pay the deposit, or cancel while waiting for pickup)
   /owner/login     owner sign-in (not linked from the public pages)
   /owner           owner dashboard: stock, low-stock list, reservations, sales, restocks
-  /owner/shelf-scan  owner uploads a shelf photo; YOLO counts the products in it
+  /owner/shelf-scan  owner uploads a shelf photo; YOLO counts the products in it,
+                     and one button updates (or creates) those products' stock
   /logout          sign out
   /api/...         JSON endpoints
 
@@ -18,6 +19,10 @@ page and owner API checks that token for the "owner" role.
 
 Stock, reservations and accounts are saved in Azure Cosmos DB for MongoDB when
 MONGODB_URI is set (on Azure), and kept in memory otherwise (on a laptop).
+Online deposit: with a Stripe TEST key, a reservation sends the customer to
+Stripe's own payment page for a 20% deposit (payments.py). Without a key,
+customers pay at pickup.
+
 When a sale or reservation makes an item low, the app logs a LOW_STOCK alert and
 Azure Monitor emails the owner (notify.py and infra/main.bicep).
 
@@ -42,13 +47,16 @@ if os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING"):
 
 from flask import (Flask, abort, flash, jsonify, redirect, render_template,  # noqa: E402
                    request, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 
 from accounts import OWNER, AccountError, MemoryAccounts, MongoAccounts  # noqa: E402
 from inventory import (CANCELLED, MAX_RESERVE_QUANTITY, PICKED_UP,  # noqa: E402
                        RESERVED, STATUS_LABELS, Inventory, StockError)
 from notify import LowStockNotifier  # noqa: E402
+from payments import TEST_CARD, PaymentError, deposit_cents, payments_from_env  # noqa: E402
 
 import shelf_scan  # noqa: E402
+import stock_count  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("stockwise")
@@ -72,6 +80,10 @@ app.config.update(
     MAX_CONTENT_LENGTH=10 * 1024 * 1024,  # uploads (shelf photos) up to 10 MB
     CSRF_CHECK=True,                      # tests may switch this off
 )
+if ON_AZURE:
+    # Azure's front end handles HTTPS and forwards the request to us. This lets
+    # the app build correct https:// addresses (for the Stripe return pages).
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
 # ---------- Storage ----------
 
@@ -99,9 +111,24 @@ notifier = LowStockNotifier()
 LOW_STOCK_EMAILS_ON = os.environ.get("LOW_STOCK_ALERTS") == "on"  # set by infra/main.bicep
 
 
+# Online deposit with Stripe (test mode). None = off, customers pay at pickup.
+payments = payments_from_env()
+
+
 def stock_went_down(product, quantity):
     """Tell the notifier about a sale or reservation that lowered the stock."""
     notifier.stock_changed(product, product["stock"] + int(quantity))
+
+
+_PRODUCT_IMAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "img", "products")
+
+
+def product_img(sku):
+    """Static path of a product's picture; a generic one for products added from a scan."""
+    name = f"{sku}.svg"
+    if isinstance(sku, str) and os.path.exists(os.path.join(_PRODUCT_IMAGES, name)):
+        return f"img/products/{name}"
+    return "img/products/scanned.svg"
 
 
 # ---------- Who is signed in ----------
@@ -177,6 +204,10 @@ def shared_values():
         "is_owner": is_owner(),
         "csrf_token": csrf_token,
         "csrf_field": CSRF_FIELD,
+        "payments_on": payments is not None,
+        "test_card": TEST_CARD,
+        "deposit_of": deposit_cents,
+        "product_img": product_img,
     }
 
 
@@ -260,6 +291,23 @@ def make_reservation(sku, quantity):
     return reservation
 
 
+def go_to_checkout(reservation):
+    """Send the customer to Stripe's payment page for the deposit.
+    If Stripe is not reachable, keep the reservation; they can pay later or at pickup."""
+    done = url_for("deposit_paid", reservation_id=reservation["id"], _external=True)
+    try:
+        checkout_url = payments.create_checkout(
+            reservation,
+            success_url=done + "?session_id={CHECKOUT_SESSION_ID}",  # Stripe fills in the ID
+            cancel_url=url_for("my_reservations", _external=True),
+        )
+    except PaymentError as error:
+        flash(f"{error} Your reservation is saved: pay the deposit later on this page, "
+              "or pay in full at pickup.", "error")
+        return redirect(url_for("my_reservations"))
+    return redirect(checkout_url, code=303)
+
+
 @app.post("/shop/reserve")
 @login_required
 def reserve():
@@ -268,12 +316,67 @@ def reserve():
         return redirect(url_for("customer"))
     try:
         reservation = make_reservation(request.form.get("sku"), request.form.get("quantity", 1))
-        flash(f"Reserved {reservation['quantity']} × {reservation['product_name']}. "
-              "We will hold it for you at the store.", "ok")
-        return redirect(url_for("my_reservations"))
     except StockError as error:
         flash(str(error), "error")
         return redirect(url_for("customer"))
+    if payments is not None:
+        return go_to_checkout(reservation)
+    flash(f"Reserved {reservation['quantity']} × {reservation['product_name']}. "
+          "We will hold it for you at the store.", "ok")
+    return redirect(url_for("my_reservations"))
+
+
+@app.post("/reservations/<reservation_id>/pay")
+@login_required
+def pay_deposit(reservation_id):
+    # Pay the deposit later, for a reservation that is waiting and not paid yet.
+    if payments is None:
+        flash("Online payment is off. Please pay at pickup.", "error")
+        return redirect(url_for("my_reservations"))
+    try:
+        reservation = inventory.reservation(reservation_id, customer_email=current_user()["email"])
+        if reservation["status"] != RESERVED or reservation["deposit_paid"]:
+            raise StockError("This reservation has nothing to pay online.")
+    except StockError as error:
+        flash(str(error), "error")
+        return redirect(url_for("my_reservations"))
+    return go_to_checkout(reservation)
+
+
+@app.get("/reservations/<reservation_id>/paid")
+@login_required
+def deposit_paid(reservation_id):
+    # Stripe sends the customer here after paying. We never trust the browser:
+    # the app asks Stripe itself whether this payment page was really paid.
+    email = current_user()["email"]
+    try:
+        reservation = inventory.reservation(reservation_id, customer_email=email)
+        if reservation["deposit_paid"]:
+            flash("Your deposit is paid.", "ok")
+            return redirect(url_for("my_reservations"))
+        payment_id = payments.confirm(request.args.get("session_id"), reservation) if payments else None
+        if not payment_id:
+            raise StockError("We could not confirm the payment. If you paid, refresh this page in a minute.")
+        amount = deposit_cents(reservation["price"], reservation["quantity"])
+        inventory.mark_deposit_paid(reservation_id, email, payment_id, amount)
+        flash(f"Deposit of ${amount / 100:.2f} paid. We will hold {reservation['quantity']} × "
+              f"{reservation['product_name']} for you; pay the rest at pickup.", "ok")
+    except StockError as error:
+        flash(str(error), "error")
+    return redirect(url_for("my_reservations"))
+
+
+def refund_if_paid(reservation):
+    """After a cancellation: give the deposit back. Returns a note for the message."""
+    if not reservation.get("deposit_paid"):
+        return ""
+    if payments is None:
+        return " Refund the deposit in the Stripe dashboard."
+    try:
+        payments.refund(reservation["payment_id"])
+        return f" The ${reservation['deposit_cents'] / 100:.2f} deposit was refunded."
+    except PaymentError:
+        return " The deposit could not be refunded automatically; refund it in the Stripe dashboard."
 
 
 @app.get("/reservations")
@@ -287,9 +390,9 @@ def my_reservations():
 @login_required
 def cancel_my_reservation(reservation_id):
     try:
-        inventory.set_reservation_status(reservation_id, CANCELLED,
-                                         customer_email=current_user()["email"])
-        flash("Your reservation is cancelled.", "ok")
+        _, reservation = inventory.set_reservation_status(reservation_id, CANCELLED,
+                                                          customer_email=current_user()["email"])
+        flash("Your reservation is cancelled." + refund_if_paid(reservation), "ok")
     except StockError as error:
         flash(str(error), "error")
     return redirect(url_for("my_reservations"))
@@ -410,8 +513,9 @@ def owner_reservation(reservation_id, action):
         abort(404)
     try:
         _, reservation = inventory.set_reservation_status(reservation_id, new_status)
+        note = refund_if_paid(reservation) if new_status == CANCELLED else ""
         flash(f"{reservation['product_name']} for {reservation['customer_name']}: "
-              f"{reservation['status_label'].lower()}.", "ok")
+              f"{reservation['status_label'].lower()}.{note}", "ok")
     except StockError as error:
         flash(str(error), "error")
     return redirect(url_for("owner"))
@@ -430,6 +534,24 @@ def owner_shelf_scan():
     return render_template("shelf_scan.html", result=result)
 
 
+@app.post("/owner/shelf-scan/apply")
+@owner_required
+def owner_shelf_scan_apply():
+    # Update the stock of the ticked rows; create the products that do not exist yet.
+    result = stock_count.apply_scan(inventory, stock_count.rows_from_form(request.form),
+                                    on_stock_change=notifier.stock_changed)
+    if result["updated"]:
+        flash("Stock updated: " + "; ".join(result["updated"]) + ".", "ok")
+    if result["created"]:
+        flash("New products added: " + "; ".join(result["created"]) + ".", "ok")
+    if result["skipped"]:
+        flash("Not changed: " + "; ".join(result["skipped"]) + ".", "error")
+    if not any(result.values()):
+        flash("Nothing was ticked, so nothing changed.", "error")
+        return redirect(url_for("owner_shelf_scan"))
+    return redirect(url_for("owner"))
+
+
 @app.get("/owner/test-error")
 @owner_required
 def owner_test_error():
@@ -442,7 +564,8 @@ def owner_test_error():
 @app.get("/api/health")
 def health():
     # Used by monitoring, and by the pipeline to confirm the new version is live.
-    return jsonify(status="ok", storage="database" if MONGODB_URI else "memory", version=APP_VERSION)
+    return jsonify(status="ok", storage="database" if MONGODB_URI else "memory",
+                   payments="stripe-test" if payments else "off", version=APP_VERSION)
 
 
 @app.get("/api/products")
